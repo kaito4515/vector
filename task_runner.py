@@ -77,6 +77,7 @@ class TaskRunner:
         self.replay_buffer = replay_buffer
 
         self._lock = threading.Lock()
+        self._task_id: int = 0
         self._cancel_event = threading.Event()
         self._worker: threading.Thread | None = None
 
@@ -94,36 +95,53 @@ class TaskRunner:
             if self.is_busy:
                 self.on_log("Busy — wait for the current task or click Stop.", "warn")
                 return False
-            self._cancel_event.clear()
-            self._worker = threading.Thread(
+            self._task_id += 1
+            task_id = self._task_id
+            task_cancel = threading.Event()
+            self._cancel_event = task_cancel
+            worker = threading.Thread(
                 target=self._run_command,
-                args=(command, attached_file),
+                args=(command, attached_file, task_id, task_cancel),
                 daemon=True,
-                name="LocalAgentWorker",
+                name=f"LocalAgentWorker-{task_id}",
             )
-            self._worker.start()
+            self._worker = worker
+            worker.start()
             return True
 
     def cancel(self) -> None:
-        self._cancel_event.set()
-        self.on_log("Stopping current task...", "warn")
+        with self._lock:
+            was_busy = self.is_busy
+            self._task_id += 1
+            self._cancel_event.set()
+            self._worker = None
+        if was_busy:
+            self.cursor.mark_idle()
+            self.on_state("idle")
+            self.on_log("Task stopped.", "warn")
 
-    def _start_thinking_wander(self, label: str = "Thinking...") -> threading.Event:
+    def _start_thinking_wander(
+        self,
+        label: str = "Thinking...",
+        cancel_ev: threading.Event | None = None,
+    ) -> threading.Event:
         """Continuously glide the ghost cursor across varied screen waypoints while thinking."""
         stop_ev = threading.Event()
+        active_cancel = cancel_ev or self._cancel_event
         work_l, work_t, work_r, work_b = win32_utils.get_work_area()
         pad_x = max(80, int((work_r - work_l) * 0.10))
         pad_y = max(70, int((work_b - work_t) * 0.12))
 
         def _wander() -> None:
-            while not stop_ev.is_set() and not self._cancel_event.is_set():
+            while not stop_ev.is_set() and not active_cancel.is_set():
                 tx = random.randint(work_l + pad_x, max(work_l + pad_x + 10, work_r - pad_x))
                 ty = random.randint(work_t + pad_y, max(work_t + pad_y + 10, work_b - pad_y))
                 dur = random.randint(420, 760)
                 self.cursor.move_to(tx, ty, label=label, duration_ms=dur, wait=False)
                 # Wait for glide + brief natural pause before next waypoint
                 wait_s = (dur / 1000.0) + random.uniform(0.25, 0.65)
-                stop_ev.wait(wait_s)
+                if stop_ev.wait(wait_s) or active_cancel.is_set():
+                    break
 
         threading.Thread(target=_wander, daemon=True).start()
         return stop_ev
@@ -140,14 +158,25 @@ class TaskRunner:
         ]
         return random.choice(spots)
 
-    def _run_command(self, command: str, attached_file: str | None = None) -> None:
+    def _run_command(
+        self,
+        command: str,
+        attached_file: str | None = None,
+        task_id: int = 0,
+        task_cancel: threading.Event | None = None,
+    ) -> None:
+        cancel_ev = task_cancel or self._cancel_event
+
+        def _is_stale() -> bool:
+            return cancel_ev.is_set() or (task_id > 0 and self._task_id != task_id)
+
         self.on_state("working")
         display_cmd = f"[{Path(attached_file).name}] {command}" if attached_file else command
         self.on_log(f"> {display_cmd}", "user")
         wander_stop: threading.Event | None = None
         try:
             self.cursor.show("Thinking...")
-            wander_stop = self._start_thinking_wander("Thinking...")
+            wander_stop = self._start_thinking_wander("Thinking...", cancel_ev=cancel_ev)
 
             if attached_file:
                 steps = [
@@ -165,6 +194,9 @@ class TaskRunner:
                 wander_stop.set()
                 wander_stop = None
 
+            if _is_stale():
+                return
+
             if not steps:
                 self.on_log("No actions planned.", "muted")
                 return
@@ -174,21 +206,26 @@ class TaskRunner:
 
             self.brain.remember_turn("user", command)
             for step in steps:
-                if self._cancel_event.is_set():
-                    self.on_log("Task cancelled.", "warn")
+                if _is_stale():
                     break
                 self._execute_step(step)
-            if not any(s.action == "reply" for s in steps):
+            if not _is_stale() and not any(s.action == "reply" for s in steps):
                 done_summary = ", ".join((s.description or s.action) for s in steps[:4])
                 self.brain.remember_turn("assistant", f"Completed: {done_summary}")
         except Exception as exc:
-            self.on_state("error")
-            self.on_log(f"Error: {exc}", "error")
+            if not _is_stale():
+                self.on_state("error")
+                self.on_log(f"Error: {exc}", "error")
         finally:
             if wander_stop is not None:
                 wander_stop.set()
-            self.cursor.mark_idle()
-            self.on_state("idle")
+            with self._lock:
+                is_current = task_id == 0 or self._task_id == task_id
+                if is_current:
+                    self._worker = None
+            if is_current:
+                self.cursor.mark_idle()
+                self.on_state("idle")
 
     def _send_whatsapp_now(
         self,
