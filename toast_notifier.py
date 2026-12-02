@@ -6,6 +6,7 @@ import io
 import math
 from pathlib import Path
 import struct
+import threading
 import tkinter as tk
 from typing import Callable, Dict, Optional, Tuple
 import wave
@@ -93,28 +94,36 @@ def _scale_custom_wav(wav_path: Path, volume_pct: int) -> Optional[bytes]:
 
 
 def play_notification_sound(volume_pct: int, preset: str = "chime", custom_path: str = "") -> None:
-    """Play the configured notification sound asynchronously (0 = muted)."""
+    """Play the configured notification sound asynchronously without blocking UI (0 = muted).
+
+    Note: Python's winsound.PlaySound forbids combining SND_MEMORY with SND_ASYNC
+    ('Cannot play asynchronously from memory'), so we play synchronously on a daemon thread.
+    """
     if volume_pct <= 0:
         return
-    try:
-        if preset == "custom" and custom_path:
-            p = Path(custom_path)
-            if p.exists() and p.is_file():
-                wav_bytes = _scale_custom_wav(p, volume_pct)
-                if wav_bytes:
-                    winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
-                    return
-                # Fallback for non-16bit WAVs
-                winsound.PlaySound(str(p), winsound.SND_FILENAME | winsound.SND_ASYNC)
-                return
 
-        wav_bytes = _build_preset_wav(preset, volume_pct)
-        winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC)
-    except Exception:
+    def _play_worker() -> None:
         try:
-            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            if preset == "custom" and custom_path:
+                p = Path(custom_path)
+                if p.exists() and p.is_file():
+                    wav_bytes = _scale_custom_wav(p, volume_pct)
+                    if wav_bytes:
+                        winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+                        return
+                    # Fallback for non-16bit WAVs
+                    winsound.PlaySound(str(p), winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+                    return
+
+            wav_bytes = _build_preset_wav(preset, volume_pct)
+            winsound.PlaySound(wav_bytes, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
         except Exception:
-            pass
+            try:
+                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            except Exception:
+                pass
+
+    threading.Thread(target=_play_worker, daemon=True).start()
 
 
 class ToastNotifier:
