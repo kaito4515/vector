@@ -217,18 +217,16 @@ Vector works natively with major cloud LLM APIs — still with **zero pip instal
 
 Your personal settings (`config.json`), notes, reminders, and chat history are preserved automatically when updating.
 
-* **If you cloned with Git**:
-  1. Close Vector (`/quit`).
-  2. Run in PowerShell inside your `vector` folder:
-     ```powershell
-     git pull
-     ```
-  3. Relaunch Vector (`run_agent.vbs` or `python main.py`).
-* **If you downloaded as a ZIP**:
-  1. Close Vector (`/quit`).
-  2. Download the latest ZIP from [github.com/kaito4515/vector](https://github.com/kaito4515/vector) (**Code → Download ZIP**).
-  3. Extract and overwrite the `.py`, `.md`, `.txt`, `.bat`, and `.vbs` files in your existing `vector` folder (your local `.json` files will remain untouched).
-  4. Relaunch Vector.
+### 1-Click Built-In Updater (Recommended)
+Works for **both** Git clones and ZIP downloads — no manual file copying needed:
+1. Type **`/update`** in Vector's chat **or** open **Settings → Updates** and click **Check & Install Update** (your current version is also shown right there).
+2. Vector downloads the latest release from GitHub, updates all program files while keeping your `.json` files untouched, and restarts automatically.
+
+*(Vector also checks GitHub quietly on startup and lets you know in chat when a new update is ready.)*
+
+### Manual Update (Alternative)
+* **Git**: Close Vector (`/quit`), run `git pull` in your `vector` folder, then relaunch.
+* **ZIP**: Close Vector (`/quit`), download the latest ZIP from [github.com/kaito4515/vector](https://github.com/kaito4515/vector), copy its contents into your `vector` folder, and click **Replace the files in the destination**.
 
 ---
 

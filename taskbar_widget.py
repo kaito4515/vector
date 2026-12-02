@@ -1365,6 +1365,7 @@ class TaskbarWidget:
             ("/record playback", True, "Save last N secs (replay)"),
             ("/wa", True, "WhatsApp (opt: in 10m / at 5pm)"),
             ("/dc", True, "Discord (opt: in 10m / at 5pm)"),
+            ("/update", False, "Check & install Vector update"),
             ("/quit", False, "Exit Vector"),
             ("/ask", True, "Chat directly with Ollama"),
             ("/ss", False, "Take an instant screenshot"),
@@ -2094,6 +2095,60 @@ class TaskbarWidget:
             )
             e_w.pack(fill="x", ipady=5, pady=(0, 6))
             self._bind_settings_scroll(e_w)
+
+        # --- Section 4: One-Click Updates ---
+        self._section_label(inner, "UPDATES")
+
+        upd_card = tk.Frame(inner, bg=BG_CARD, padx=12, pady=10)
+        upd_card.pack(fill="x", pady=(0, 12))
+        self._bind_settings_scroll(upd_card)
+
+        try:
+            import updater as _upd_mod
+
+            ver_text = f"Current Version: Vector {_upd_mod.get_display_version()}"
+        except Exception:
+            ver_text = "Current Version: Vector"
+
+        self._version_lbl = tk.Label(
+            upd_card,
+            text=ver_text,
+            fg=TEXT_MAIN,
+            bg=BG_CARD,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        )
+        self._version_lbl.pack(fill="x", pady=(0, 6))
+        self._bind_settings_scroll(self._version_lbl)
+
+        self._update_btn = tk.Label(
+            upd_card,
+            text="Check & Install Update",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._update_btn.pack(fill="x")
+        self._update_btn.bind("<Button-1>", lambda _e: self._run_one_click_update())
+        self._bind_settings_scroll(self._update_btn)
+
+        self._update_status_lbl = tk.Label(
+            upd_card,
+            text="Downloads the latest version from GitHub while keeping your settings & data safe.",
+            fg=TEXT_MUTED,
+            bg=BG_CARD,
+            font=("Segoe UI", 7),
+            anchor="w",
+            justify="left",
+            wraplength=275,
+        )
+        self._update_status_lbl.pack(fill="x", pady=(6, 0))
+        self._bind_settings_scroll(self._update_status_lbl)
 
         # Ensure every descendant widget (including VolumeSlider internals & dividers) passes MouseWheel to Settings canvas
         self._bind_settings_scroll(inner)
@@ -2970,6 +3025,44 @@ class TaskbarWidget:
                 self.root.after(0, _apply)
             except Exception:
                 pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _run_one_click_update(self) -> None:
+        """Check GitHub and install the latest Vector update in a background thread."""
+        import threading
+        import time
+        import updater
+
+        def _set_status(msg: str) -> None:
+            def _ui() -> None:
+                if hasattr(self, "_update_status_lbl"):
+                    try:
+                        self._update_status_lbl.configure(text=msg)
+                    except Exception:
+                        pass
+            try:
+                self.root.after(0, _ui)
+            except Exception:
+                pass
+
+        _set_status("Checking GitHub for updates...")
+
+        def _worker() -> None:
+            res = updater.apply_update(on_progress=_set_status)
+            if not res.get("ok"):
+                _set_status(f"Update failed: {res.get('error', 'Unknown error')}")
+                return
+            if not res.get("updated"):
+                _set_status(str(res.get("message") or "Vector is already up to date!"))
+                return
+            _set_status(f"{res.get('message')} Restarting Vector...")
+            if updater.relaunch_vector():
+                time.sleep(0.35)
+                try:
+                    self.root.after(0, self.on_quit)
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker, daemon=True).start()
 

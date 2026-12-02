@@ -259,14 +259,42 @@ overlay, and local Ollama LLM integration.
     Discord's case-insensitive Quick Switcher (Ctrl+K).
   - Scheduled Discord messaging (in 10m, after 30s, at 8pm, at 18:00) in a
     background thread with "Scheduled Discord Sent" toast notifications.
-  - Added /dc slash command to agent_brain.py, /help, and the scrollable "/"
+  - Added /dc slash command to agent_brain.py, /help, and the compact "/"
     autocomplete popup.
   - Added .gitignore to keep personal runtime files (config, chat, clipboard,
     notes, reminders) out of GitHub.
 
+[v0.7.0 — 2026-12-02] Multi-LLM Support, Auto-Detect Local LLMs, Sound Fix & 1-Click Updater
+  Added:
+  - Universal zero-dependency LLM client (llm_client.py) supporting Ollama,
+    LM Studio, llama.cpp, vLLM, OpenAI, Google Gemini, Anthropic Claude, Groq,
+    OpenRouter, DeepSeek, and any custom OpenAI-compatible API.
+  - Settings UI Provider preset grid (3x3) and masked API Key field with
+    environment-variable fallbacks (OPENAI_API_KEY, GEMINI_API_KEY, etc.).
+  - Automatic parallel local LLM scanner (startup background detection +
+    "Auto-Detect Local LLMs" button in Settings) across 8 local LLM tools
+    (Ollama, LM Studio, llama.cpp/LocalAI, vLLM/FastChat, Jan, GPT4All,
+    Text Generation WebUI, KoboldCpp), including Unsloth GGUF models served
+    by any of them.
+  - Zero-dependency 1-click Auto-Updater (updater.py): supports both Git
+    clones (`git pull --ff-only`) and ZIP installs (downloads GitHub ZIP,
+    updates program files while preserving all personal .json files, and
+    relaunches Vector automatically).
+  - Added /update slash command, "Check & Install Update" button, Current
+    Version readout (e.g. "Vector v0.7.0 (<sha>)") in Settings, and quiet
+    startup update check.
+  - Replaced scrollable slash command popup with a compact, non-scrollable
+    top-7 live-filtering popup.
+  Fixed:
+  - Notification sound presets (Chime, Bell, Marimba, Pop) and custom WAVs
+    falling back to Windows system ding (winsound.SND_MEMORY | SND_ASYNC raises
+    RuntimeError on Windows; moved synchronous SND_MEMORY | SND_NODEFAULT
+    playback onto a background daemon thread in toast_notifier.py).
+
 
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 17/17 unit tests passing (test_web_scraper.py, test_nlp_research.py).
+- 22/22 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+  test_llm_client.py, test_updater.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================

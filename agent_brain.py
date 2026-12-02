@@ -608,10 +608,14 @@ class LocalAgentBrain:
         if cmd in ("/exit", "/quit", "/bye"):
             return [ActionStep("exit_app", {}, "Exiting Vector")], "slash-command"
 
+        if cmd in ("/update", "/upgrade"):
+            return [ActionStep("update_vector", {}, "Updating Vector")], "slash-command"
+
         if cmd in ("/help", "/commands", "/?"):
             help_msg = (
                 "Slash Commands:\n"
                 "• /clear — Clear chat & reset context\n"
+                "• /update — Check & install the latest Vector update\n"
                 "• /exit (or /quit) — Close Vector\n"
                 "• /search <query> — Live Ollama web search & scrape\n"
                 "• /web <query> — Open Google search in browser\n"

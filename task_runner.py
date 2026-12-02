@@ -356,6 +356,23 @@ class TaskRunner:
                 self.on_quit()
             return
 
+        if act == "update_vector":
+            import updater
+
+            self.cursor.set_label("Updating...")
+            res = updater.apply_update(on_progress=lambda m: self.on_log(m, "muted"))
+            if not res.get("ok"):
+                self.on_log(f"Update check failed: {res.get('error', 'Unknown error')}", "err")
+                return
+            if not res.get("updated"):
+                self.on_log(str(res.get("message") or "Vector is already up to date!"), "agent")
+                return
+            self.on_log(f"{res.get('message')} Restarting Vector...", "agent")
+            if updater.relaunch_vector() and self.on_quit is not None:
+                time.sleep(0.35)
+                self.on_quit()
+            return
+
         if act == "resource_usage":
             stats = win32_utils.get_own_resource_usage()
             msg = (

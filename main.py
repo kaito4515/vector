@@ -165,6 +165,27 @@ def main() -> None:
             pass
 
     threading.Thread(target=_startup_autodetect_local_llm, daemon=True).start()
+
+    # Non-blocking startup update check against GitHub (silent if offline or already up to date)
+    def _startup_check_updates() -> None:
+        try:
+            import updater
+
+            res = updater.check_for_update(timeout=4.0)
+            if res.get("ok") and res.get("update_available") and res.get("local_sha"):
+                short_sha = str(res.get("remote_sha") or "")[:7]
+                summary = str(res.get("message") or "").strip()
+                note = (
+                    f"Update available ({short_sha}: {summary}) — type /update or click "
+                    "Check & Install Update in Settings."
+                    if summary
+                    else f"Update available ({short_sha}) — type /update or click Check & Install Update in Settings."
+                )
+                root.after(0, lambda: widget.append_log(note, "muted"))
+        except Exception:
+            pass
+
+    threading.Thread(target=_startup_check_updates, daemon=True).start()
     notifier.set_anchor_provider(widget.get_notif_anchor)
 
     # Lightweight 1-second reminder scheduler
