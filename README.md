@@ -173,10 +173,30 @@ Vector works with **Ollama** out of the box and also supports **any OpenAI-compa
      ```
   3. Set **Model Name** in Vector Settings to `my-unsloth`.
 
-### Option C: LM Studio, `llama.cpp`, or Any OpenAI-Compatible Local Server
-1. Start your local server and note its chat completions URL (e.g. LM Studio: `http://localhost:1234/v1/chat/completions`, `llama-server`: `http://localhost:8080/v1/chat/completions`).
-2. In your `config.json`, change `"llm_provider"` from `"ollama"` to `"openai_compat"`.
-3. In Vector **Settings**, enter your server's **Endpoint URL** and loaded **Model Name**, then click **Save**.
+### Option C: LM Studio, `llama.cpp`, vLLM, or Any OpenAI-Compatible Local Server
+1. Start your local server and note its chat completions URL (e.g. LM Studio: `http://localhost:1234/v1/chat/completions`, `llama-server`: `http://localhost:8080/v1/chat/completions`, vLLM: `http://localhost:8000/v1/chat/completions`).
+2. Open Vector **Settings → AI Engine & LLM Provider** and click **LM Studio** (or **Custom**).
+3. Enter your server's **Endpoint URL** and loaded **Model Name**, leave **API Key** blank, and click **Save**.
+
+### Option D: Cloud LLMs (OpenAI, Google Gemini, Anthropic Claude, Groq, OpenRouter, DeepSeek)
+Vector works natively with major cloud LLM APIs — still with **zero pip installs**!
+
+1. Open Vector **Settings → AI Engine & LLM Provider**.
+2. Click your provider button (**OpenAI**, **Gemini**, **Claude**, **Groq**, **OpenRouter**, or **DeepSeek**) — Vector automatically fills in the correct **Endpoint URL** and a default **Model Name**.
+3. Paste your **API Key** into the masked **API Key** box (or set the matching environment variable on Windows) and click **Save**.
+
+| Provider | Default Endpoint URL | Example Model | Env Var Fallback |
+| :--- | :--- | :--- | :--- |
+| **Ollama (Local)** | `http://localhost:11434/api/chat` | `llama3.2` | *(none needed)* |
+| **LM Studio / Local** | `http://localhost:1234/v1/chat/completions` | `local-model` | *(none needed)* |
+| **OpenAI** | `https://api.openai.com/v1/chat/completions` | `gpt-4o-mini` | `OPENAI_API_KEY` |
+| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | `gemini-2.5-flash` | `GEMINI_API_KEY` |
+| **Anthropic Claude** | `https://api.anthropic.com/v1/messages` | `claude-3-5-haiku-latest` | `ANTHROPIC_API_KEY` |
+| **Groq** | `https://api.groq.com/openai/v1/chat/completions` | `llama-3.3-70b-versatile` | `GROQ_API_KEY` |
+| **OpenRouter** | `https://openrouter.ai/api/v1/chat/completions` | `openai/gpt-4o-mini` | `OPENROUTER_API_KEY` |
+| **DeepSeek** | `https://api.deepseek.com/chat/completions` | `deepseek-chat` | `DEEPSEEK_API_KEY` |
+
+> **Security note:** `config.json` is listed in `.gitignore`, so your API key stays strictly on your PC and is never committed to Git.
 
 ---
 

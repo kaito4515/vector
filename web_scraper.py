@@ -1140,51 +1140,19 @@ class OllamaWebAgent:
         json_mode: bool = True,
         temperature: float = 0.1,
     ) -> str:
-        """Send a chat completion request to Ollama or an OpenAI-compatible local server."""
-        url = (getattr(self.config, "llm_url", "") or "").strip()
-        if not url:
-            raise LLMUnreachableError("Local LLM URL is not configured.")
+        """Send a chat completion request to any configured local or cloud LLM provider."""
+        from llm_client import LLMRequestError, call_llm_chat
 
-        provider = (getattr(self.config, "llm_provider", "ollama") or "ollama").strip().lower()
-        model = (getattr(self.config, "llm_model", "llama3.2") or "llama3.2").strip()
-        timeout = self._llm_timeout()
-
-        if provider == "openai_compat":
-            payload: Dict[str, Any] = {
-                "model": model,
-                "messages": messages,
-                "temperature": temperature,
-            }
-            if json_mode:
-                payload["response_format"] = {"type": "json_object"}
-        else:
-            payload = {
-                "model": model,
-                "messages": messages,
-                "stream": False,
-                "options": {"temperature": temperature},
-            }
-            if json_mode:
-                payload["format"] = "json"
-
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        except Exception as exc:
-            raise LLMUnreachableError(f"Could not reach local LLM at {url}: {exc}") from exc
-
-        if provider == "openai_compat":
-            choices = data.get("choices") or []
-            if choices and isinstance(choices[0], dict):
-                return str((choices[0].get("message") or {}).get("content", "")).strip()
-            return ""
-        return str((data.get("message") or {}).get("content", "") or data.get("response", "")).strip()
+            return call_llm_chat(
+                self.config,
+                messages,
+                temperature=temperature,
+                json_mode=json_mode,
+                timeout=self._llm_timeout(),
+            )
+        except LLMRequestError as exc:
+            raise LLMUnreachableError(str(exc)) from exc
 
     def search_and_answer(
         self,

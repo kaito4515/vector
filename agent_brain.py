@@ -12,6 +12,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 from config import AgentConfig
+from llm_client import call_llm_chat, get_provider_label
 
 
 @dataclass
@@ -333,32 +334,12 @@ class LocalAgentBrain:
                 "focused web search query (2 to 6 words). Do NOT output punctuation, explanations, or quotes."
             )
             user_msg = f"Request: {prompt}\nConcise Query:"
-            if self.config.llm_provider == "openai_compat":
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
-                    "temperature": 0.1,
-                }
-            else:
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
-                    "stream": False,
-                    "options": {"temperature": 0.1},
-                }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            # Use small timeout for query extraction so desktop operations never lag
-            with urllib.request.urlopen(req, timeout=3.0) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            content = (
-                raw["choices"][0]["message"]["content"]
-                if self.config.llm_provider == "openai_compat"
-                else raw["message"]["content"]
+            content = call_llm_chat(
+                self.config,
+                [{"role": "system", "content": sys_msg}, {"role": "user", "content": user_msg}],
+                temperature=0.1,
+                json_mode=False,
+                timeout=3.0,
             )
             llm_q = str(content).strip().strip('"').strip("'").rstrip(".!?")
             # If the LLM returned a reasonable short query, clean and use it
@@ -410,31 +391,12 @@ class LocalAgentBrain:
                 "- If the scraped data does not contain the requested figure or answer, reply: 'I don't know.'"
             )
             user_p = f"User query: {query.strip()}{live_block}"
-            if self.config.llm_provider == "openai_compat":
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
-                    "temperature": 0.25,
-                }
-            else:
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
-                    "stream": False,
-                    "options": {"temperature": 0.25},
-                }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=max(25.0, float(self.config.llm_timeout))) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            content = (
-                raw["choices"][0]["message"]["content"]
-                if self.config.llm_provider == "openai_compat"
-                else raw["message"]["content"]
+            content = call_llm_chat(
+                self.config,
+                [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
+                temperature=0.25,
+                json_mode=False,
+                timeout=max(25.0, float(self.config.llm_timeout)),
             )
             cleaned = str(content).strip()
             return cleaned or None
@@ -466,31 +428,12 @@ class LocalAgentBrain:
                         "Example: If asked for specific stats not in the reference facts, do not invent numbers — say 'I don't know.' or stick strictly to verified facts."
                     )
                     user_p = t + facts_block
-                    if self.config.llm_provider == "openai_compat":
-                        payload = {
-                            "model": self.config.llm_model,
-                            "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
-                            "temperature": 0.5,
-                        }
-                    else:
-                        payload = {
-                            "model": self.config.llm_model,
-                            "messages": [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
-                            "stream": False,
-                            "options": {"temperature": 0.5},
-                        }
-                    req = urllib.request.Request(
-                        url,
-                        data=json.dumps(payload).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(req, timeout=max(180.0, float(self.config.llm_timeout))) as resp:
-                        raw = json.loads(resp.read().decode("utf-8"))
-                    content = (
-                        raw["choices"][0]["message"]["content"]
-                        if self.config.llm_provider == "openai_compat"
-                        else raw["message"]["content"]
+                    content = call_llm_chat(
+                        self.config,
+                        [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}],
+                        temperature=0.5,
+                        json_mode=False,
+                        timeout=max(180.0, float(self.config.llm_timeout)),
                     )
                     if str(content).strip():
                         return str(content).strip()
@@ -570,16 +513,17 @@ class LocalAgentBrain:
         return bool(reply and cls._UNCERTAIN_REPLY_RE.search(reply))
 
     def _ollama_unreachable_step(self) -> List[ActionStep]:
+        prov_label = get_provider_label(self.config.llm_provider)
         return [
             ActionStep(
                 "reply",
                 {
                     "message": (
-                        f"I couldn't reach Ollama ('{self.config.llm_model}' at {self.config.llm_url}). "
-                        "Please make sure Ollama is running."
+                        f"I couldn't reach {prov_label} ('{self.config.llm_model}' at {self.config.llm_url}). "
+                        "Please check that your LLM server is running or that your API key & endpoint are valid in Settings."
                     )
                 },
-                "Ollama unreachable",
+                "LLM unreachable",
             )
         ]
 
@@ -623,31 +567,12 @@ class LocalAgentBrain:
                     i += 1
             messages.append({"role": "user", "content": prompt})
 
-            if self.config.llm_provider == "openai_compat":
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": messages,
-                    "temperature": 0.4,
-                }
-            else:
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": messages,
-                    "stream": False,
-                    "options": {"temperature": 0.4},
-                }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=max(180.0, float(self.config.llm_timeout))) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            content = (
-                raw["choices"][0]["message"]["content"]
-                if self.config.llm_provider == "openai_compat"
-                else raw["message"]["content"]
+            content = call_llm_chat(
+                self.config,
+                messages,
+                temperature=0.4,
+                json_mode=False,
+                timeout=max(180.0, float(self.config.llm_timeout)),
             )
             cleaned = str(content).strip()
             return cleaned or None
@@ -927,30 +852,14 @@ class LocalAgentBrain:
         )
         user_msg = f"Document: {doc_name}\n\n{doc_text[:12000]}\n\nQuestion: {question}"
         try:
-            if self.config.llm_provider == "openai_compat":
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
-                    "temperature": 0.2,
-                }
-            else:
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
-                    "stream": False,
-                    "options": {"temperature": 0.2},
-                }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+            content = call_llm_chat(
+                self.config,
+                [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+                temperature=0.2,
+                json_mode=False,
+                timeout=max(180.0, float(self.config.llm_timeout)),
             )
-            with urllib.request.urlopen(req, timeout=max(180.0, float(self.config.llm_timeout))) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            if self.config.llm_provider == "openai_compat":
-                return str(raw["choices"][0]["message"]["content"]).strip()
-            return str(raw["message"]["content"]).strip()
+            return str(content).strip() or None
         except Exception:
             return None
 
@@ -1023,34 +932,13 @@ class LocalAgentBrain:
                 )
             messages.append({"role": "user", "content": user_content})
 
-            if self.config.llm_provider == "openai_compat":
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": messages,
-                    "temperature": 0.25,
-                }
-            else:
-                payload = {
-                    "model": self.config.llm_model,
-                    "messages": messages,
-                    "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0.25},
-                }
-
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+            content = call_llm_chat(
+                self.config,
+                messages,
+                temperature=0.25,
+                json_mode=True,
+                timeout=max(180.0, float(self.config.llm_timeout)),
             )
-            with urllib.request.urlopen(req, timeout=max(180.0, float(self.config.llm_timeout))) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-
-            if self.config.llm_provider == "openai_compat":
-                content = raw["choices"][0]["message"]["content"]
-            else:
-                content = raw["message"]["content"]
 
             parsed = self._extract_json(content)
             if not parsed or "steps" not in parsed or not isinstance(parsed["steps"], list):

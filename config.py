@@ -142,9 +142,10 @@ class AgentConfig:
     # - "llm":    Ollama plans desktop actions AND handles chat, writing & doc Q&A (best for 7B+ models)
     ai_mode: str = "hybrid"
     use_local_llm: bool = True
-    llm_provider: str = "ollama"  # "ollama" or "openai_compat"
+    llm_provider: str = "ollama"  # "ollama", "lmstudio", "openai", "gemini", "anthropic", "groq", "openrouter", "deepseek", "openai_compat"
     llm_url: str = "http://localhost:11434/api/chat"
     llm_model: str = "llama3.2"
+    llm_api_key: str = ""  # Optional for local servers; required for cloud APIs (or set provider env var)
     llm_timeout: float = 180.0
 
     # Appearance & cursor settings

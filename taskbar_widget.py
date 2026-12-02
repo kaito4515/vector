@@ -11,6 +11,7 @@ from tkinter import colorchooser, filedialog
 from typing import Callable, Dict, List, Optional, Tuple
 
 from config import AgentConfig, COLOR_PRESETS, normalize_hex_color
+from llm_client import LLM_PROVIDERS
 from local_store import ClipItem, LocalStore, ReminderItem, parse_due_time
 from toast_notifier import SOUND_PRESETS, play_notification_sound
 import win32_utils
@@ -1939,15 +1940,17 @@ class TaskbarWidget:
                 self._bind_settings_scroll(w)
             self._replay_fps_cards[fps_val] = card
 
-        # --- Section 3: Local AI Engine Mode ---
-        self._section_label(inner, "AI ENGINE MODE (PYTHON vs OLLAMA)")
+        # --- Section 3: AI Engine & LLM Provider ---
+        self._section_label(inner, "AI ENGINE & LLM PROVIDER")
 
         llm_card = tk.Frame(inner, bg=BG_CARD, padx=12, pady=10)
         llm_card.pack(fill="x", pady=(0, 12))
         self._bind_settings_scroll(llm_card)
 
+        self._var_llm_provider = tk.StringVar(value=self.config.llm_provider or "ollama")
         self._var_llm_url = tk.StringVar(value=self.config.llm_url)
         self._var_llm_model = tk.StringVar(value=self.config.llm_model)
+        self._var_llm_api_key = tk.StringVar(value=getattr(self.config, "llm_api_key", "") or "")
 
         mode_grid = tk.Frame(llm_card, bg=BG_CARD)
         mode_grid.pack(fill="x", pady=(0, 6))
@@ -1955,8 +1958,8 @@ class TaskbarWidget:
 
         mode_defs = [
             ("python", "Python Only", "Offline commands & built-in replies"),
-            ("hybrid", "Hybrid (Best)", "Python runs commands • Ollama chats & writes"),
-            ("llm", "Full LLM", "Ollama plans actions, chats & writes"),
+            ("hybrid", "Hybrid (Best)", "Python runs commands • LLM chats & writes"),
+            ("llm", "Full LLM", "LLM plans actions, chats & writes"),
         ]
         self._mode_cards.clear()
         for m_key, m_title, m_desc in mode_defs:
@@ -1981,7 +1984,7 @@ class TaskbarWidget:
 
         hint_lbl = tk.Label(
             llm_card,
-            text="Tip: Use /ask <msg> to chat with Ollama, or /py <cmd> for Python only.",
+            text="Tip: Use /ask <msg> to chat with your LLM, or /py <cmd> for Python only.",
             fg=TEXT_MUTED,
             bg=BG_CARD,
             font=("Segoe UI", 7),
@@ -1994,7 +1997,52 @@ class TaskbarWidget:
 
         tk.Frame(llm_card, bg=BORDER_SUBTLE, height=1).pack(fill="x", pady=6)
 
-        for lbl_txt, var in (("Endpoint URL", self._var_llm_url), ("Model Name", self._var_llm_model)):
+        prov_lbl = tk.Label(llm_card, text="LLM Provider (click to auto-fill defaults)", fg=TEXT_MUTED, bg=BG_CARD, font=("Segoe UI", 8))
+        prov_lbl.pack(anchor="w", pady=(2, 4))
+        self._bind_settings_scroll(prov_lbl)
+
+        prov_grid = tk.Frame(llm_card, bg=BG_CARD)
+        prov_grid.pack(fill="x", pady=(0, 8))
+        self._bind_settings_scroll(prov_grid)
+
+        self._provider_cards: Dict[str, tk.Label] = {}
+        short_names = [
+            ("ollama", "Ollama"),
+            ("lmstudio", "LM Studio"),
+            ("openai", "OpenAI"),
+            ("gemini", "Gemini"),
+            ("anthropic", "Claude"),
+            ("groq", "Groq"),
+            ("openrouter", "OpenRouter"),
+            ("deepseek", "DeepSeek"),
+            ("openai_compat", "Custom"),
+        ]
+        for idx, (p_key, p_short) in enumerate(short_names):
+            r_i, c_i = divmod(idx, 3)
+            prov_grid.columnconfigure(c_i, weight=1)
+            is_sel = (self._var_llm_provider.get() or "ollama").lower() == p_key
+            p_btn = tk.Label(
+                prov_grid,
+                text=p_short,
+                fg=TEXT_MAIN,
+                bg=BG_PANEL,
+                font=("Segoe UI", 8, "bold" if is_sel else "normal"),
+                padx=4,
+                pady=5,
+                highlightthickness=2,
+                highlightbackground=self._accent if is_sel else BORDER_SUBTLE,
+                cursor="hand2",
+            )
+            p_btn.grid(row=r_i, column=c_i, sticky="ew", padx=2, pady=2)
+            p_btn.bind("<Button-1>", lambda _e, k=p_key: self._select_llm_provider(k))
+            self._bind_settings_scroll(p_btn)
+            self._provider_cards[p_key] = p_btn
+
+        for lbl_txt, var, is_secret in (
+            ("Endpoint URL", self._var_llm_url, False),
+            ("Model Name", self._var_llm_model, False),
+            ("API Key (optional for local LLMs)", self._var_llm_api_key, True),
+        ):
             l_w = tk.Label(llm_card, text=lbl_txt, fg=TEXT_MUTED, bg=BG_CARD, font=("Segoe UI", 8))
             l_w.pack(anchor="w", pady=(2, 3))
             self._bind_settings_scroll(l_w)
@@ -2002,6 +2050,7 @@ class TaskbarWidget:
             e_w = tk.Entry(
                 llm_card,
                 textvariable=var,
+                show="•" if is_secret else "",
                 bg=BG_PANEL,
                 fg=TEXT_MAIN,
                 insertbackground=self._accent,
@@ -2836,6 +2885,23 @@ class TaskbarWidget:
         self._apply_theme_to_ui()
         self.on_config_changed()
 
+    def _select_llm_provider(self, provider_key: str) -> None:
+        key = (provider_key or "ollama").strip().lower()
+        self._var_llm_provider.set(key)
+        preset = LLM_PROVIDERS.get(key)
+        if preset:
+            self._var_llm_url.set(str(preset["default_url"]))
+            self._var_llm_model.set(str(preset["default_model"]))
+        for p_k, btn in getattr(self, "_provider_cards", {}).items():
+            is_sel = p_k == key
+            try:
+                btn.configure(
+                    font=("Segoe UI", 8, "bold" if is_sel else "normal"),
+                    highlightbackground=self._accent if is_sel else BORDER_SUBTLE,
+                )
+            except Exception:
+                pass
+
     def _save_settings(self) -> None:
         self.config.hide_on_idle = bool(self._var_hide_idle.get())
         self.config.move_real_cursor = bool(self._var_real_cursor.get())
@@ -2849,8 +2915,10 @@ class TaskbarWidget:
         except Exception:
             pass
         self._var_rec_duration.set(str(self.config.record_duration_sec))
+        self.config.llm_provider = (self._var_llm_provider.get() or "ollama").strip().lower()
         self.config.llm_url = self._var_llm_url.get().strip()
         self.config.llm_model = self._var_llm_model.get().strip() or "llama3.2"
+        self.config.llm_api_key = self._var_llm_api_key.get().strip()
         self.config.save()
         self._apply_theme_to_ui()
         self.on_config_changed()
