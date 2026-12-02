@@ -1,0 +1,272 @@
+================================================================================
+                        VECTOR — LOCAL DESKTOP AI AGENT
+                           PROGRESS DOCUMENTATION
+                   Current Version: v0.6.0 | Updated: 2026-12-02
+================================================================================
+
+1. OVERVIEW
+--------------------------------------------------------------------------------
+Vector is a lightweight, 100% local Windows desktop AI assistant built in pure
+Python (zero third-party pip dependencies) with native Win32/GDI/GDI+ ctypes
+integration, a Tkinter floating taskbar dock & chat UI, a natural ghost cursor
+overlay, and local Ollama LLM integration.
+
+
+2. CORE ARCHITECTURE & MODULES
+--------------------------------------------------------------------------------
+- main.py             : Application entry point, DPI awareness, global hotkey
+                        listener, reminder scheduler, clipboard watcher, and
+                        ReplayBuffer lifecycle.
+- agent_brain.py      : Natural-language command planner, slang/profanity
+                        normalizer, slash command router, Ollama chat/doc Q&A,
+                        and honest "I don't know" web fallback.
+- web_scraper.py      : Agentic Ollama-driven ReAct web scraper (web_search,
+                        fetch_page, market_quote, answer) with Bing search,
+                        Yahoo Finance live quotes, JSON-LD/meta extraction, and
+                        headless Edge/Chrome DOM rendering fallback.
+- task_runner.py      : Background worker executing desktop actions, WhatsApp
+                        automation & scheduling, screen recording, replay clips,
+                        and active thinking cursor wander.
+- cursor_overlay.py   : Floating ghost cursor with minimum-jerk quintic easing,
+                        Fitts's Law duration scaling, cubic Bezier wrist arcs,
+                        and exact 0px landing precision.
+- taskbar_widget.py   : Floating taskbar-tracking dock pill ("Vector"), smooth
+                        slide/fade popup, scrollable slash command palette,
+                        Dark/Light mode, basic/custom/RGB color themes, and
+                        Settings / Reminders / Clipboard views.
+- toast_notifier.py   : Smooth slide+fade toast notifications anchored above
+                        the dock widget with custom sound presets & volume.
+- win32_utils.py      : Zero-dependency Win32 ctypes helpers (window focusing,
+                        app launching/closing, keyboard/mouse SendInput, native
+                        GDI+ in-memory screenshots, MJPEG AVI screen recorder,
+                        and ultra-lightweight ReplayBuffer).
+- local_store.py      : Thread-safe JSON persistence for notes, reminders,
+                        clipboard history, and chat history.
+- config.py           : Dataclass config with JSON load/save and custom color
+                        palette generation.
+
+
+3. IMPLEMENTED FEATURES
+--------------------------------------------------------------------------------
+[AI Engine & Conversation]
+- 3 AI Modes: Python Only (offline), Hybrid (default — Python runs desktop
+  commands, Ollama handles chat/writing/web), and Full LLM.
+- Named Identity ("Vector"): Responds when addressed by name, maintains paired
+  short-term conversation context without repeating old prompts, and resets
+  both UI & memory on /clear.
+- Honest "I don't know" behavior: Never fabricates facts; falls back to live
+  web search when Ollama is uncertain.
+- Slang, informal language & profanity tolerance: Understands casual phrasing,
+  abbreviations (rn, wsg, wyd, wtf, pls, u, ss, rec, etc.), and profanities
+  naturally without lecturing or breaking commands.
+
+[Live Web Search & Scraping]
+- Ollama-directed multi-step ReAct loop (Bing search, live page scraping,
+  Yahoo Finance market quotes, headless browser fallback for JS SPAs).
+- Configurable 180s LLM timeout and compacted page payloads for reliable CPU
+  inference.
+
+[Desktop, Browser & App Control]
+- Launch & close installed Windows apps (registry, Start Menu, UWP, aliases)
+  with safe process whitelisting.
+- Open websites & run site-specific searches with varied random browser cursor
+  movements.
+- Mouse/keyboard automation: click, scroll, explicit literal "type <text>",
+  key presses, hotkeys, volume control, Show Desktop (Win+D).
+- Continuous natural cursor wandering while thinking, searching, and drafting.
+
+[Screen Capture, Recording & Instant Replay]
+- Instant Screenshots: Pure Win32 GDI+ in-memory capture saved to
+  Pictures\VectorScreenshots\.
+- Immediate Screen Recording: Zero-dependency native GDI+ MJPEG .avi (or .mp4
+  via ffmpeg if installed) saved to Videos\VectorRecordings\. Duration
+  configurable in Settings (5s/10s/15s/30s/60s/custom) or by prompt, with
+  early Stop support.
+- Instant Replay Playback (/record playback <secs>): Ultra-lightweight rolling
+  RAM ring buffer (downscaled 960px, JPEG Q55, zero disk writes until saved,
+  ~10-25 MB RAM for 60s) with live FPS selector (6/12/15/20 FPS) and ON/OFF
+  toggle in Settings.
+
+[Messaging & Collaborative Writing]
+- WhatsApp Automation (Web default, Desktop App optional): Send messages to
+  contacts, phone numbers, or groups using casual phrasing (no colons/quotes
+  required) via New Chat name-only search (Ctrl+Alt+N / Ctrl+N).
+- Scheduled WhatsApp Messaging: Send after a delay (in 10m, after 30s) or at a
+  specific time (at 5:30pm, at 18:00) in a background thread.
+- Discord Automation & Scheduling (Desktop App default, Web optional): Send
+  messages to DMs (@user), groups, and server channels (#channel or
+  "#channel ServerName") via Discord's case-insensitive Quick Switcher (Ctrl+K),
+  with optional delay/clock-time scheduling and /dc slash command.
+- Collaborative Writing & Google Docs: Draft into Google Docs, an existing open
+  doc by name (docs.<name>, case-insensitive), or create a new doc if not found,
+  plus editor formatting shortcuts (bold, italic, underline, select, undo/redo).
+
+[Productivity & Local Tools]
+- Local Document Q&A (attach .txt, .md, .pdf, .csv, .json, .py, etc.).
+- Notes, Reminders (live countdowns + dedicated tab), Timers, Notifications.
+- Clipboard History watcher + dedicated tab + quick restore.
+- Smart Folder Organizer (preview or sort Downloads/Desktop/Documents).
+- Calculator, local time, file creation/listing, live RAM/CPU/GPU stats.
+
+[UI & Customization]
+- Scrollable "/" slash command autocomplete popup with live filtering and
+  Up/Down/Tab/Enter/Esc navigation.
+- Dark Mode & Light Mode live switching.
+- 8 basic color themes + Advanced Colors (16x6 HSV color grid, hex code input,
+  native color picker) + smooth RGB Rainbow Mode.
+- Non-blinking text cursor, themed status dot with white "Idle" label, custom
+  notification sounds & volume slider, global summon hotkey, icon/text mode.
+
+
+4. SLASH COMMANDS
+--------------------------------------------------------------------------------
+/clear                       Clear chat history & reset context
+/exit (or /quit)             Shut down Vector
+/help (or /commands)         Show all slash commands
+/search <query>              Live Ollama web search & scrape
+/web <query>                 Open Google search in browser
+/open <app/url>              Launch an app or open a website
+/close <app>                 Close a running app
+/record [secs]               Record screen immediately
+/record playback [secs|on|off|status]
+                             Save last N seconds from replay buffer or toggle it
+/ss (or /screenshot)         Take an instant screenshot
+/wa [when] <contact>: <msg>  Send or schedule a WhatsApp message
+/dc [when] <user/#ch>: <msg> Send or schedule a Discord message
+/schedule <when> <contact>: <msg>
+                             Schedule a WhatsApp message
+/note <text> | /notes        Save or list notes
+/remind <when> <msg>         Set or list reminders
+/timer <secs> [label]        Start a countdown timer
+/clip                        Show clipboard history
+/stats                       Check RAM / CPU / GPU usage
+/ask <msg>                   Force direct Ollama chat
+/py <cmd>                    Force offline Python engine
+
+
+5. VERSION HISTORY & CHANGELOG (ADDED / REMOVED / FIXED)
+--------------------------------------------------------------------------------
+[v0.1.0 — 2026-11-29] Foundation, Ollama Web Scraper & Natural Cursor
+  Added:
+  - Upgraded NLP topic extraction so conversational prompts with filler words
+    research the actual subject cleanly.
+  - Made Ollama the primary web research/scraping engine while Python handles
+    local device actions; added live web scraping for prices, stocks, and facts.
+  - Smooth slide+fade animations for popup and toast notifications anchored
+    above the dock widget, plus completion notifications when popup is closed.
+  - Full overhaul of Ollama web scraper (ReAct loop with Bing search, live page
+    scraping, Yahoo Finance quotes, JSON-LD/meta extraction, headless Edge/Chrome
+    fallback).
+  - Natural ghost cursor movement (minimum-jerk quintic easing, Fitts's Law
+    duration, cubic Bezier arcs, 0px landing precision).
+  - Honest "I don't know" rules + automatic live web search fallback.
+  Removed:
+  - Removed hardcoded canned fallback reply ("Good question! My built-in engine
+    handles desktop tasks...").
+  - Removed Python-direct web search in favor of Ollama-driven web scraping.
+  Fixed:
+  - Settings scroll stuck on Sound widget (recursive <MouseWheel> bindings).
+  - Scraping finishing without showing results (output & answer extraction).
+  - Ollama HTTP timeouts during web scraping (raised timeout 12s -> 60s -> 180s
+    and compacted scraped page payloads from 3000 to 1200 chars).
+
+[v0.2.0 — 2026-11-29] Vector Identity, Existing Docs & WhatsApp Automation
+  Added:
+  - Renamed the agent to "Vector" across UI, system prompts, and conversational
+    addressing ("Hey Vector...").
+  - Case-insensitive existing document writing (docs.<name>) with automatic
+    fallback to creating a new Google Doc if not found.
+  - WhatsApp messaging automation (Web default, Desktop App optional) for
+    contacts, phone numbers, and groups using casual phrasing (no colons/quotes).
+  Fixed:
+  - "can you write code" typing literal "code" into the chat box.
+  - AI repeating/answering multiple previous prompts at once (paired user ->
+    assistant turn filtering in _try_local_llm_chat).
+  - New response hidden until scrolling after opening popup (_scroll_chat_to_bottom
+    on open_menu and animation end).
+  - WhatsApp Web "Error: Unknown key: /" (added "/" and OEM punctuation keys to
+    VK_MAP in win32_utils.py).
+
+[v0.3.0 — 2026-12-01] Screen Recording, Slang, Slash Commands & Scheduling
+  Added:
+  - Immediate zero-dependency screen recording (duration configurable in
+    Settings or by prompt, with early Stop support).
+  - Slang, internet abbreviation, and profanity-tolerant command parsing and
+    chill conversational handling.
+  - Full slash command suite (/clear, /exit, /help, /search, /web, /open,
+    /close, /record, /ss, /wa, /note, /remind, /timer, /clip, /stats, /ask, /py).
+  - Scrollable "/" slash command autocomplete popup with live filtering and
+    keyboard/mouse navigation.
+  - Scheduled WhatsApp messaging (after a delay like "in 10m" or at a specific
+    clock time like "at 5:30pm") paired with /wa and /schedule.
+  Removed:
+  - Removed "write ..." from literal type_text command matching so prompts like
+    "write me an introduction of yourself" go to Ollama chat instead of typing
+    literally into the chat box.
+  Fixed:
+  - WhatsApp contact search opening the wrong contact (switched to New Chat
+    name-only search Ctrl+Alt+N / Ctrl+N with Esc reset, Ctrl+A+Backspace clear,
+    steady typing, and 1.4s settle wait).
+
+[v0.4.0 — 2026-12-02] Native GDI+ Recording & Instant Replay Playback
+  Added:
+  - Instant Replay Playback (/record playback <secs|on|off|status>) via an
+    ultra-lightweight rolling RAM ring buffer (~10-25 MB RAM, 0 disk writes
+    while running) with live Replay FPS selector (6/12/15/20 FPS) in Settings.
+  Fixed:
+  - Screen recording "Error: No video frames were captured": Windows Defender
+    AMSI blocked PowerShell CopyFromScreen; replaced with 100% in-memory native
+    Win32 GDI BitBlt + GDI+ IStream JPEG encoding (zero PowerShell, zero temp
+    files, properly deselecting HBITMAP before GdipCreateBitmapFromHBITMAP).
+  - ToggleSwitch startup TypeError (unexpected bg_parent -> bg=BG_CARD).
+  - Greeting banner scrollable when chat was empty (locked mousewheel when
+    _welcome_frame is visible or content fits in viewport).
+
+[v0.5.0 — 2026-12-02] Advanced Colors, RGB Mode, Light/Dark Mode & Polish
+  Added:
+  - Advanced Colors in Settings (16x6 HSV color grid, hex code input, native
+    color picker) and smooth RGB Rainbow Mode.
+  - Light Mode & Dark Mode live switching in Settings.
+  - Active cursor wandering while thinking/searching and random varied browser
+    destinations when opening websites.
+  - Updated screenshots output folder to Pictures\VectorScreenshots\.
+  - Created PROGRESS_DOCUMENTATION.txt.
+  Removed / Reverted:
+  - Removed word-by-word writing-style ghost cursor movement when typing in
+    text editors.
+  - Reverted popup window opacity feature (two-layer backdrop transparency) per
+    user request after Z-order issues with Tkinter transparency.
+  Fixed:
+  - Cursor still idling while searching/drafting (extended _start_thinking_wander
+    across research_topic and write_with_me execution).
+  - Slash command colors changing with theme & infinite wrap-around scrolling
+    (locked text to TEXT_MAIN and clamped Up/Down bounds).
+  - Chatbox border stuck on previous color during RGB mode, blinking caret,
+    "Idle" text colored instead of white, dock dot too close to "Vector" (synced
+    focused composer outline, set insertofftime=0, split _status_pill into
+    colored dot + white text, widened DOCK_W to 128px).
+  - Toggle switches stayed dark in Light Mode (adaptive off-track fill + live
+    redraw on mode switch).
+  - Config resetting to Python Only after test runs (default ai_mode="hybrid"
+    in config.py and isolated tests from live config.json).
+  - Mismatched background square on greeting banner & chat rows in Light Mode
+    (unified LIGHT_SURFACE panel/header/dock to #F8FAFC and synced backgrounds).
+
+[v0.6.0 — 2026-12-02] Discord Messaging, Scheduling & Repo Prep
+  Added:
+  - Discord messaging automation (Desktop App default, Web optional) for DMs,
+    group DMs, and server channels (#channel or "#channel ServerName") using
+    Discord's case-insensitive Quick Switcher (Ctrl+K).
+  - Scheduled Discord messaging (in 10m, after 30s, at 8pm, at 18:00) in a
+    background thread with "Scheduled Discord Sent" toast notifications.
+  - Added /dc slash command to agent_brain.py, /help, and the scrollable "/"
+    autocomplete popup.
+  - Added .gitignore to keep personal runtime files (config, chat, clipboard,
+    notes, reminders) out of GitHub.
+
+
+6. VERIFICATION STATUS
+--------------------------------------------------------------------------------
+- 17/17 unit tests passing (test_web_scraper.py, test_nlp_research.py).
+- All modules compile cleanly under Python 3.13 with zero external dependencies.
+================================================================================

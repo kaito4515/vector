@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Personal local runtime data (don't leak chat/clipboard/notes/config to GitHub)
+config.json
+chat_history.json
+clipboard_history.json
+notes.json
+reminders.json

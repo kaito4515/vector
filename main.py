@@ -1,0 +1,174 @@
+"""Entry point for the Lightweight Local Cursor AI Agent."""
+
+from __future__ import annotations
+
+import tkinter as tk
+
+from agent_brain import LocalAgentBrain
+from config import AgentConfig
+from cursor_overlay import GhostCursorOverlay
+from local_store import LocalStore
+from task_runner import TaskRunner
+from taskbar_widget import TaskbarWidget
+from toast_notifier import ToastNotifier
+import win32_utils
+
+
+def main() -> None:
+    win32_utils.enable_dpi_awareness()
+    config = AgentConfig.load()
+    store = LocalStore()
+
+    root = tk.Tk()
+    root.title("Vector — Local Desktop Agent")
+
+    cursor = GhostCursorOverlay(root, config)
+    brain = LocalAgentBrain(config)
+    notifier = ToastNotifier(root, config)
+    replay_buffer = win32_utils.ReplayBuffer(
+        max_seconds=int(getattr(config, "replay_max_seconds", 60) or 60),
+        fps=int(getattr(config, "replay_fps", 6) or 6),
+    )
+    if getattr(config, "replay_buffer_enabled", True):
+        replay_buffer.start()
+
+    widget_holder: dict[str, TaskbarWidget] = {}
+
+    def on_log(msg: str, tag: str = "agent") -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.append_log(msg, tag)
+
+    def on_state(state: str) -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.set_state(state)
+
+    def on_notify(title: str, message: str) -> None:
+        notifier.show(title, message)
+
+    def on_reminders_changed() -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.refresh_reminders()
+
+    def on_clear_chat() -> None:
+        brain.clear_turns()
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.clear_chat()
+
+    def on_quit_from_runner() -> None:
+        root.after(120, on_quit)
+
+    runner = TaskRunner(
+        brain=brain,
+        cursor=cursor,
+        store=store,
+        on_log=on_log,
+        on_state=on_state,
+        on_notify=on_notify,
+        on_reminders_changed=on_reminders_changed,
+        on_clear_chat=on_clear_chat,
+        on_quit=on_quit_from_runner,
+        replay_buffer=replay_buffer,
+    )
+
+    def on_hotkey_triggered() -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.toggle_menu_from_hotkey()
+
+    hotkey_listener = win32_utils.GlobalHotkeyListener(on_trigger=on_hotkey_triggered)
+    hotkey_listener.start(config.global_hotkey)
+
+    def on_config_changed() -> None:
+        cursor.refresh_style()
+        hotkey_listener.start(config.global_hotkey)
+        replay_buffer.reconfigure(
+            fps=int(getattr(config, "replay_fps", 12) or 12),
+            max_seconds=int(getattr(config, "replay_max_seconds", 60) or 60),
+        )
+        if getattr(config, "replay_buffer_enabled", True):
+            replay_buffer.start()
+        else:
+            replay_buffer.stop()
+        if config.hide_on_idle and not runner.is_busy:
+            cursor.hide_now()
+        elif not config.hide_on_idle:
+            cursor.show("")
+
+    def on_quit() -> None:
+        replay_buffer.stop()
+        hotkey_listener.stop()
+        runner.cancel()
+        cursor.hide_now()
+        root.quit()
+        root.destroy()
+
+    widget = TaskbarWidget(
+        root=root,
+        config=config,
+        store=store,
+        on_submit=runner.submit,
+        on_cancel=runner.cancel,
+        on_config_changed=on_config_changed,
+        on_quit=on_quit,
+        on_notify=on_notify,
+        on_clear_chat=brain.clear_turns,
+    )
+    widget_holder["widget"] = widget
+    notifier.set_anchor_provider(widget.get_notif_anchor)
+
+    # Lightweight 1-second reminder scheduler
+    def check_due_reminders() -> None:
+        due = store.pop_due_reminders()
+        if due:
+            sw, sh = win32_utils.get_screen_size()
+            for rem in due:
+                notifier.show("Reminder", rem.message)
+                on_log(f"Reminder due: {rem.message}", "warn")
+                if not runner.is_busy:
+                    cursor.show(f"Reminder: {rem.message}")
+                    cursor.move_to(sw - 140, sh - 90, label=rem.message, wait=False)
+                    cursor.pulse_click()
+                    root.after(2200, cursor.mark_idle)
+            widget.refresh_reminders()
+        elif widget._menu_open and widget._active_view == "reminders" and widget._editing_rem_id is None:
+            # Keep reminder countdowns (e.g. 'In 5s') ticking live while viewing Reminders
+            widget.refresh_reminders()
+        root.after(1000, check_due_reminders)
+
+    # Lightweight 400ms local clipboard history watcher using Tk's native Win32 clipboard + sequence counter
+    def _read_clipboard_safe() -> str:
+        try:
+            return str(root.clipboard_get())
+        except tk.TclError:
+            return win32_utils.get_clipboard_text() or ""
+        except Exception:
+            return ""
+
+    last_clip_state = {
+        "seq": win32_utils.get_clipboard_sequence_number(),
+        "text": _read_clipboard_safe(),
+    }
+
+    def check_clipboard() -> None:
+        if config.track_clipboard:
+            seq = win32_utils.get_clipboard_sequence_number()
+            if seq != last_clip_state["seq"]:
+                last_clip_state["seq"] = seq
+                current = _read_clipboard_safe()
+                if current and current != last_clip_state["text"]:
+                    last_clip_state["text"] = current
+                    if store.add_clip(current):
+                        widget.refresh_clipboard()
+        root.after(400, check_clipboard)
+
+    root.after(1000, check_due_reminders)
+    root.after(400, check_clipboard)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
