@@ -137,14 +137,65 @@ Type `/` in the chat box to open the scrollable autocomplete menu:
 
 ---
 
-## Local LLM Setup (Ollama)
+## Local LLM Setup (Ollama, Unsloth & Other Local Models)
 
-1. Install and run Ollama locally (e.g. `ollama run llama3.2`).
-2. Tip: To avoid cold-start delays on CPU, keep the model warm in RAM:
+Vector works with **Ollama** out of the box and also supports **any OpenAI-compatible local server** (LM Studio, `llama.cpp`, Jan, vLLM, etc.).
+
+### Option A: Ollama (Standard Models)
+1. Install [Ollama](https://ollama.com/) and pull a model:
+   ```powershell
+   ollama run llama3.2
+   ```
+   *(Other great local options: `qwen2.5:7b`, `mistral`, `gemma2:9b`.)*
+2. Tip — keep the model warm in RAM to avoid cold-start delays on CPU:
    ```powershell
    ollama run llama3.2 --keepalive 2h
    ```
-3. Open **Settings** in Vector, select **Hybrid (Best)** (default), verify the endpoint (`http://localhost:11434/api/chat`) and model name, and click **Save**.
+3. Open **Settings** in Vector → select **Hybrid (Best)** → set:
+   * **Endpoint URL**: `http://localhost:11434/api/chat`
+   * **Model Name**: `llama3.2` *(or whichever model you pulled)*
+   * Click **Save**.
+
+### Option B: Unsloth / Hugging Face GGUF Models (via Ollama)
+* **Direct from Hugging Face** (Ollama supports `hf.co` GGUF repos natively):
+  ```powershell
+  ollama run hf.co/unsloth/Llama-3.2-3B-Instruct-GGUF:Q4_K_M
+  ```
+  Then set **Model Name** in Vector Settings to `hf.co/unsloth/Llama-3.2-3B-Instruct-GGUF:Q4_K_M`.
+* **From a local `.gguf` file** (e.g. exported from Unsloth):
+  1. Create a file named `Modelfile` next to your `.gguf`:
+     ```text
+     FROM ./your-unsloth-model.gguf
+     ```
+  2. Register it with Ollama:
+     ```powershell
+     ollama create my-unsloth -f Modelfile
+     ```
+  3. Set **Model Name** in Vector Settings to `my-unsloth`.
+
+### Option C: LM Studio, `llama.cpp`, or Any OpenAI-Compatible Local Server
+1. Start your local server and note its chat completions URL (e.g. LM Studio: `http://localhost:1234/v1/chat/completions`, `llama-server`: `http://localhost:8080/v1/chat/completions`).
+2. In your `config.json`, change `"llm_provider"` from `"ollama"` to `"openai_compat"`.
+3. In Vector **Settings**, enter your server's **Endpoint URL** and loaded **Model Name**, then click **Save**.
+
+---
+
+## How to Update Vector
+
+Your personal settings (`config.json`), notes, reminders, and chat history are preserved automatically when updating.
+
+* **If you cloned with Git**:
+  1. Close Vector (`/quit`).
+  2. Run in PowerShell inside your `vector` folder:
+     ```powershell
+     git pull
+     ```
+  3. Relaunch Vector (`run_agent.vbs` or `python main.py`).
+* **If you downloaded as a ZIP**:
+  1. Close Vector (`/quit`).
+  2. Download the latest ZIP from [github.com/kaito4515/vector](https://github.com/kaito4515/vector) (**Code → Download ZIP**).
+  3. Extract and overwrite the `.py`, `.md`, `.txt`, `.bat`, and `.vbs` files in your existing `vector` folder (your local `.json` files will remain untouched).
+  4. Relaunch Vector.
 
 ---
 
