@@ -23,6 +23,14 @@ def main() -> None:
 
     root = tk.Tk()
     root.title("Vector — Local Desktop Agent")
+    try:
+        from pathlib import Path as _Path
+
+        _ico = _Path(__file__).resolve().parent / "vector.ico"
+        if _ico.is_file():
+            root.iconbitmap(str(_ico))
+    except Exception:
+        pass
 
     cursor = GhostCursorOverlay(root, config)
     brain = LocalAgentBrain(config)

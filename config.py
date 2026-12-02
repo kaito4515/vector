@@ -175,6 +175,7 @@ class AgentConfig:
     replay_buffer_enabled: bool = True  # Lightweight rolling RAM buffer for /record playback
     replay_max_seconds: int = 60  # Max seconds kept in replay buffer (~20 MB RAM at 12 FPS)
     replay_fps: int = 12  # Smooth & lightweight default FPS for background replay buffer
+    start_with_windows: bool = False  # Auto-launch Vector on Windows sign-in (HKCU Run)
 
     def apply_theme_color(self, color_name: str) -> None:
         key = (color_name or "blue").lower()

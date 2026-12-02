@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.7.2`)
+# Vector — Local Desktop AI Agent (`v0.8.0`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -232,17 +232,15 @@ Works for **both** Git clones and ZIP downloads — no manual file copying neede
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.8.0` — Start with Windows Toggle, Desktop Shortcut & Custom Vector Icon
+* **Added**: **Start with Windows** toggle in **Settings → Startup & Desktop Shortcut** (registers/removes Vector cleanly in `HKCU\...\Run` with zero admin prompts).
+* **Added**: **Create Desktop Shortcut (Vector)** button in Settings that creates a `Vector` shortcut on your Desktop with a custom rounded black square + Vector cursor icon (`vector.ico`).
+
 ### `v0.7.2` — Instant Task Stop Fix
 * **Fixed**: Clicking **Stop** now cancels and detaches the active worker immediately using per-task generation IDs so you can send a new command right away without waiting for a stuck LLM/web request to time out.
 
 ### `v0.7.1` — Slash Command Usage Skeletons
 * **Added**: Inline monospace usage skeletons right beside each command in the `/` autocomplete popup (e.g. `/dc [in 10m|at 5pm] <#chan server|@user>: <msg>`, `/wa [in 10m|at 5pm] <contact>: <msg>`).
-
-### `v0.7.0` — Multi-LLM Support, Auto-Detect Local LLMs, Sound Fix & 1-Click Updater
-* **Added**: Universal zero-dependency LLM client supporting **Ollama**, **LM Studio**, **`llama.cpp`**, **vLLM**, **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Groq**, **OpenRouter**, and **DeepSeek**, with a 3×3 Provider selector and masked API Key field in Settings.
-* **Added**: Automatic parallel local LLM detection on startup and via **Auto-Detect Local LLMs** in Settings (covers Ollama, LM Studio, llama.cpp, vLLM, Jan, GPT4All, Text Generation WebUI, KoboldCpp, and Unsloth GGUFs served by any of them).
-* **Added**: Built-in **1-click Auto-Updater** (`/update` and **Settings → Updates → Check & Install Update**) with **Current Version** display in Settings.
-* **Fixed**: Built-in notification sound presets (**Chime**, **Bell**, **Marimba**, **Pop**) and custom `.wav` files no longer fall back to the Windows default system ding.
 
 ---
 

@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.7.2 | Updated: 2026-12-02
+                   Current Version: v0.8.0 | Updated: 2026-12-02
 ================================================================================
 
 1. OVERVIEW
@@ -306,6 +306,17 @@ overlay, and local Ollama LLM integration.
     (_task_id) and per-task cancel events in task_runner.py so cancel()
     detaches the old worker, resets cursor/UI state to Idle immediately, and
     silently ignores any stale output when the old thread finishes.
+
+[v0.8.0 — 2026-12-02] Start with Windows Toggle, Desktop Shortcut & Vector Icon
+  Added:
+  - Pure-Python Windows icon generator (desktop_shortcut.py) producing a crisp
+    multi-resolution vector.ico (rounded black square with the Vector cursor
+    centered inside, zero external dependencies).
+  - "Start with Windows" toggle in Settings -> Startup & Desktop Shortcut
+    backed by Windows Registry HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+  - "Create Desktop Shortcut (Vector)" button in Settings that creates
+    Desktop\Vector.lnk pointing to wscript.exe + run_agent.vbs with vector.ico.
+  - Applied vector.ico to Vector's root Tkinter window.
 
 
 6. VERIFICATION STATUS

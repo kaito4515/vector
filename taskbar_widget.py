@@ -2097,6 +2097,54 @@ class TaskbarWidget:
             e_w.pack(fill="x", ipady=5, pady=(0, 6))
             self._bind_settings_scroll(e_w)
 
+        # --- Section 3.5: Startup & Desktop Shortcut ---
+        self._section_label(inner, "STARTUP & DESKTOP SHORTCUT")
+
+        startup_card = tk.Frame(inner, bg=BG_CARD, padx=12, pady=10)
+        startup_card.pack(fill="x", pady=(0, 12))
+        self._bind_settings_scroll(startup_card)
+
+        try:
+            import desktop_shortcut as _ds_mod
+
+            startup_on = _ds_mod.get_startup_enabled()
+        except Exception:
+            startup_on = bool(getattr(self.config, "start_with_windows", False))
+
+        self._var_start_with_windows = tk.BooleanVar(value=startup_on)
+        self._add_toggle_row(startup_card, "Start with Windows", self._var_start_with_windows)
+
+        tk.Frame(startup_card, bg=BORDER_SUBTLE, height=1).pack(fill="x", pady=6)
+
+        self._shortcut_btn = tk.Label(
+            startup_card,
+            text="Create Desktop Shortcut (Vector)",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._shortcut_btn.pack(fill="x")
+        self._shortcut_btn.bind("<Button-1>", lambda _e: self._create_desktop_shortcut_clicked())
+        self._bind_settings_scroll(self._shortcut_btn)
+
+        self._shortcut_status_lbl = tk.Label(
+            startup_card,
+            text="Adds a 'Vector' icon to your Desktop for 1-click launch.",
+            fg=TEXT_MUTED,
+            bg=BG_CARD,
+            font=("Segoe UI", 7),
+            anchor="w",
+            justify="left",
+            wraplength=275,
+        )
+        self._shortcut_status_lbl.pack(fill="x", pady=(6, 0))
+        self._bind_settings_scroll(self._shortcut_status_lbl)
+
         # --- Section 4: One-Click Updates ---
         self._section_label(inner, "UPDATES")
 
@@ -3067,6 +3115,31 @@ class TaskbarWidget:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _create_desktop_shortcut_clicked(self) -> None:
+        """Create a 'Vector' Desktop shortcut with the rounded black cursor icon."""
+        import threading
+        import desktop_shortcut
+
+        def _set_msg(msg: str) -> None:
+            def _ui() -> None:
+                if hasattr(self, "_shortcut_status_lbl"):
+                    try:
+                        self._shortcut_status_lbl.configure(text=msg)
+                    except Exception:
+                        pass
+            try:
+                self.root.after(0, _ui)
+            except Exception:
+                pass
+
+        _set_msg("Creating Desktop shortcut...")
+
+        def _worker() -> None:
+            ok, msg = desktop_shortcut.create_desktop_shortcut()
+            _set_msg("Desktop shortcut 'Vector' created!" if ok else msg)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def _save_settings(self) -> None:
         self.config.hide_on_idle = bool(self._var_hide_idle.get())
         self.config.move_real_cursor = bool(self._var_real_cursor.get())
@@ -3074,6 +3147,15 @@ class TaskbarWidget:
         self.config.use_text_labels = bool(self._var_text_labels.get())
         self.config.notif_volume = self._vol_slider.get_volume()
         self.config.replay_buffer_enabled = bool(self._var_replay_buffer.get())
+        if hasattr(self, "_var_start_with_windows"):
+            want_startup = bool(self._var_start_with_windows.get())
+            self.config.start_with_windows = want_startup
+            try:
+                import desktop_shortcut
+
+                desktop_shortcut.set_startup_enabled(want_startup)
+            except Exception:
+                pass
         try:
             rec_secs = int(float(self._var_rec_duration.get().strip()))
             self.config.record_duration_sec = max(1, min(600, rec_secs))
