@@ -7,6 +7,7 @@ OpenAI-compatible endpoint) using only Python's standard library.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import urllib.error
@@ -320,3 +321,135 @@ def call_llm_chat(
     if choices and isinstance(choices[0], dict):
         return str((choices[0].get("message") or {}).get("content", "")).strip()
     return ""
+
+
+# Common local LLM servers to probe in parallel for zero-config auto-detection.
+LOCAL_LLM_PROBES: List[Dict[str, str]] = [
+    {
+        "tool": "Ollama",
+        "provider": "ollama",
+        "probe_url": "http://127.0.0.1:11434/api/tags",
+        "chat_url": "http://localhost:11434/api/chat",
+        "kind": "ollama",
+    },
+    {
+        "tool": "LM Studio",
+        "provider": "lmstudio",
+        "probe_url": "http://127.0.0.1:1234/v1/models",
+        "chat_url": "http://localhost:1234/v1/chat/completions",
+        "kind": "openai",
+    },
+    {
+        "tool": "llama.cpp / LocalAI",
+        "provider": "openai_compat",
+        "probe_url": "http://127.0.0.1:8080/v1/models",
+        "chat_url": "http://localhost:8080/v1/chat/completions",
+        "kind": "openai",
+    },
+    {
+        "tool": "vLLM / FastChat",
+        "provider": "openai_compat",
+        "probe_url": "http://127.0.0.1:8000/v1/models",
+        "chat_url": "http://localhost:8000/v1/chat/completions",
+        "kind": "openai",
+    },
+    {
+        "tool": "Jan",
+        "provider": "openai_compat",
+        "probe_url": "http://127.0.0.1:1337/v1/models",
+        "chat_url": "http://localhost:1337/v1/chat/completions",
+        "kind": "openai",
+    },
+    {
+        "tool": "GPT4All",
+        "provider": "openai_compat",
+        "probe_url": "http://127.0.0.1:4891/v1/models",
+        "chat_url": "http://localhost:4891/v1/chat/completions",
+        "kind": "openai",
+    },
+    {
+        "tool": "Text Generation WebUI",
+        "provider": "openai_compat",
+        "probe_url": "http://127.0.0.1:5000/v1/models",
+        "chat_url": "http://localhost:5000/v1/chat/completions",
+        "kind": "openai",
+    },
+    {
+        "tool": "KoboldCpp",
+        "provider": "openai_compat",
+        "probe_url": "http://127.0.0.1:5001/v1/models",
+        "chat_url": "http://localhost:5001/v1/chat/completions",
+        "kind": "openai",
+    },
+]
+
+
+def is_local_endpoint(url: str) -> bool:
+    """Return True if the URL points to localhost / 127.0.0.1."""
+    u = (url or "").strip().lower()
+    return u.startswith(("http://localhost", "http://127.0.0.1", "https://localhost", "https://127.0.0.1"))
+
+
+def _probe_single_local_llm(spec: Dict[str, str], timeout: float = 0.65) -> Optional[Dict[str, Any]]:
+    """Probe a single local LLM server and return its metadata + loaded model names if reachable."""
+    try:
+        req = urllib.request.Request(
+            spec["probe_url"],
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw)
+    except Exception:
+        return None
+
+    models: List[str] = []
+    if spec["kind"] == "ollama":
+        if isinstance(data, dict) and isinstance(data.get("models"), list):
+            for item in data["models"]:
+                if isinstance(item, dict) and item.get("name"):
+                    models.append(str(item["name"]).strip())
+    else:
+        if isinstance(data, dict) and isinstance(data.get("data"), list):
+            for item in data["data"]:
+                if isinstance(item, dict) and item.get("id"):
+                    models.append(str(item["id"]).strip())
+        elif isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict) and item.get("id"):
+                    models.append(str(item["id"]).strip())
+
+    # Require either a recognized model list or valid Ollama/OpenAI payload structure
+    if not models and not (isinstance(data, dict) and ("models" in data or "data" in data)):
+        return None
+
+    return {
+        "tool": spec["tool"],
+        "provider": spec["provider"],
+        "url": spec["chat_url"],
+        "models": models,
+        "model": models[0] if models else "local-model",
+    }
+
+
+def detect_local_llms(timeout: float = 0.65) -> List[Dict[str, Any]]:
+    """Scan all common local LLM servers in parallel and return detected tools & models.
+
+    Preserves the priority order of LOCAL_LLM_PROBES (Ollama -> LM Studio -> llama.cpp -> ...).
+    """
+    results_by_idx: Dict[int, Dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=len(LOCAL_LLM_PROBES)) as pool:
+        future_map = {
+            pool.submit(_probe_single_local_llm, spec, timeout): idx
+            for idx, spec in enumerate(LOCAL_LLM_PROBES)
+        }
+        for fut in as_completed(future_map):
+            idx = future_map[fut]
+            try:
+                res = fut.result()
+                if res:
+                    results_by_idx[idx] = res
+            except Exception:
+                pass
+    return [results_by_idx[i] for i in sorted(results_by_idx)]

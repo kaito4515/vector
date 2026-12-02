@@ -11,7 +11,7 @@ from tkinter import colorchooser, filedialog
 from typing import Callable, Dict, List, Optional, Tuple
 
 from config import AgentConfig, COLOR_PRESETS, normalize_hex_color
-from llm_client import LLM_PROVIDERS
+from llm_client import LLM_PROVIDERS, detect_local_llms
 from local_store import ClipItem, LocalStore, ReminderItem, parse_due_time
 from toast_notifier import SOUND_PRESETS, play_notification_sound
 import win32_utils
@@ -2001,6 +2001,39 @@ class TaskbarWidget:
         prov_lbl.pack(anchor="w", pady=(2, 4))
         self._bind_settings_scroll(prov_lbl)
 
+        detect_row = tk.Frame(llm_card, bg=BG_CARD)
+        detect_row.pack(fill="x", pady=(0, 6))
+        self._bind_settings_scroll(detect_row)
+
+        self._detect_llm_btn = tk.Label(
+            detect_row,
+            text="Auto-Detect Local LLMs",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=5,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._detect_llm_btn.pack(fill="x")
+        self._detect_llm_btn.bind("<Button-1>", lambda _e: self._run_local_llm_autodetect())
+        self._bind_settings_scroll(self._detect_llm_btn)
+
+        self._detect_llm_status = tk.Label(
+            llm_card,
+            text="",
+            fg=TEXT_MUTED,
+            bg=BG_CARD,
+            font=("Segoe UI", 7),
+            anchor="w",
+            justify="left",
+            wraplength=275,
+        )
+        self._detect_llm_status.pack(fill="x", pady=(0, 4))
+        self._bind_settings_scroll(self._detect_llm_status)
+
         prov_grid = tk.Frame(llm_card, bg=BG_CARD)
         prov_grid.pack(fill="x", pady=(0, 8))
         self._bind_settings_scroll(prov_grid)
@@ -2901,6 +2934,44 @@ class TaskbarWidget:
                 )
             except Exception:
                 pass
+
+    def _run_local_llm_autodetect(self) -> None:
+        """Scan common local LLM tools in a background thread and auto-fill Settings."""
+        import threading
+
+        if hasattr(self, "_detect_llm_status"):
+            self._detect_llm_status.configure(text="Scanning local LLM servers (Ollama, LM Studio, llama.cpp, Jan, vLLM, GPT4All)...")
+
+        def _worker() -> None:
+            found = detect_local_llms(timeout=0.65)
+
+            def _apply() -> None:
+                if not found:
+                    if hasattr(self, "_detect_llm_status"):
+                        self._detect_llm_status.configure(
+                            text="No running local LLM server found. Start Ollama, LM Studio, llama.cpp, or Jan and try again."
+                        )
+                    return
+
+                best = found[0]
+                self._select_llm_provider(str(best["provider"]))
+                self._var_llm_url.set(str(best["url"]))
+                self._var_llm_model.set(str(best["model"]))
+                self._var_llm_api_key.set("")
+
+                summary_parts = [f"{item['tool']} ({item['model']})" for item in found[:3]]
+                extra = f" +{len(found) - 3} more" if len(found) > 3 else ""
+                if hasattr(self, "_detect_llm_status"):
+                    self._detect_llm_status.configure(
+                        text=f"Detected: {', '.join(summary_parts)}{extra}. Click Save to apply."
+                    )
+
+            try:
+                self.root.after(0, _apply)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _save_settings(self) -> None:
         self.config.hide_on_idle = bool(self._var_hide_idle.get())

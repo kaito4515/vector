@@ -173,6 +173,19 @@ Vector works with **Ollama** out of the box and also supports **any OpenAI-compa
      ```
   3. Set **Model Name** in Vector Settings to `my-unsloth`.
 
+### Auto-Detect Any Local LLM (Zero Setup)
+Vector automatically scans your machine in parallel on startup (and anytime you click **Auto-Detect Local LLMs** in **Settings**) for any running local LLM server:
+* **Ollama** (`localhost:11434`)
+* **LM Studio** (`localhost:1234`)
+* **llama.cpp / LocalAI** (`localhost:8080`)
+* **vLLM / FastChat** (`localhost:8000`)
+* **Jan** (`localhost:1337`)
+* **GPT4All** (`localhost:4891`)
+* **Text Generation WebUI** (`localhost:5000`)
+* **KoboldCpp** (`localhost:5001`)
+
+If one is running, Vector automatically fills in its **Provider**, **Endpoint URL**, and **loaded Model Name** — no manual config needed.
+
 ### Option C: LM Studio, `llama.cpp`, vLLM, or Any OpenAI-Compatible Local Server
 1. Start your local server and note its chat completions URL (e.g. LM Studio: `http://localhost:1234/v1/chat/completions`, `llama-server`: `http://localhost:8080/v1/chat/completions`, vLLM: `http://localhost:8000/v1/chat/completions`).
 2. Open Vector **Settings → AI Engine & LLM Provider** and click **LM Studio** (or **Custom**).

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import threading
 import tkinter as tk
 
 from agent_brain import LocalAgentBrain
 from config import AgentConfig
 from cursor_overlay import GhostCursorOverlay
+from llm_client import detect_local_llms, is_local_endpoint
 from local_store import LocalStore
 from task_runner import TaskRunner
 from taskbar_widget import TaskbarWidget
@@ -118,6 +120,51 @@ def main() -> None:
         on_clear_chat=brain.clear_turns,
     )
     widget_holder["widget"] = widget
+
+    # Non-blocking startup auto-detection for local LLM servers (Ollama, LM Studio, llama.cpp, Jan, vLLM, GPT4All, etc.)
+    def _startup_autodetect_local_llm() -> None:
+        if not config.use_local_llm or not is_local_endpoint(config.llm_url):
+            return
+        found = detect_local_llms(timeout=0.65)
+        if not found:
+            return
+        # If the currently configured local server is already reachable and has the configured model, keep it.
+        cur_url = (config.llm_url or "").strip().lower().replace("127.0.0.1", "localhost")
+        cur_model = (config.llm_model or "").strip()
+        for item in found:
+            item_url = str(item["url"]).strip().lower().replace("127.0.0.1", "localhost")
+            if item_url == cur_url:
+                models = item.get("models") or []
+                if not models or cur_model in models or f"{cur_model}:latest" in models:
+                    return
+                # Same server is running, but user's default model isn't installed -> pick first installed model
+                best = item
+                break
+        else:
+            best = found[0]
+
+        def _apply_detected() -> None:
+            config.llm_provider = str(best["provider"])
+            config.llm_url = str(best["url"])
+            config.llm_model = str(best["model"])
+            config.save()
+            try:
+                widget._select_llm_provider(config.llm_provider)
+                widget._var_llm_url.set(config.llm_url)
+                widget._var_llm_model.set(config.llm_model)
+            except Exception:
+                pass
+            widget.append_log(
+                f"Auto-detected local LLM: {best['tool']} ({config.llm_model}).",
+                "muted",
+            )
+
+        try:
+            root.after(0, _apply_detected)
+        except Exception:
+            pass
+
+    threading.Thread(target=_startup_autodetect_local_llm, daemon=True).start()
     notifier.set_anchor_provider(widget.get_notif_anchor)
 
     # Lightweight 1-second reminder scheduler
