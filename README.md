@@ -230,6 +230,22 @@ Works for **both** Git clones and ZIP downloads — no manual file copying neede
 
 ---
 
+## Latest Updates (Last 3 Releases)
+
+### `v0.7.2` — Instant Task Stop Fix
+* **Fixed**: Clicking **Stop** now cancels and detaches the active worker immediately using per-task generation IDs so you can send a new command right away without waiting for a stuck LLM/web request to time out.
+
+### `v0.7.1` — Slash Command Usage Skeletons
+* **Added**: Inline monospace usage skeletons right beside each command in the `/` autocomplete popup (e.g. `/dc [in 10m|at 5pm] <#chan server|@user>: <msg>`, `/wa [in 10m|at 5pm] <contact>: <msg>`).
+
+### `v0.7.0` — Multi-LLM Support, Auto-Detect Local LLMs, Sound Fix & 1-Click Updater
+* **Added**: Universal zero-dependency LLM client supporting **Ollama**, **LM Studio**, **`llama.cpp`**, **vLLM**, **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Groq**, **OpenRouter**, and **DeepSeek**, with a 3×3 Provider selector and masked API Key field in Settings.
+* **Added**: Automatic parallel local LLM detection on startup and via **Auto-Detect Local LLMs** in Settings (covers Ollama, LM Studio, llama.cpp, vLLM, Jan, GPT4All, Text Generation WebUI, KoboldCpp, and Unsloth GGUFs served by any of them).
+* **Added**: Built-in **1-click Auto-Updater** (`/update` and **Settings → Updates → Check & Install Update**) with **Current Version** display in Settings.
+* **Fixed**: Built-in notification sound presets (**Chime**, **Bell**, **Marimba**, **Pop**) and custom `.wav` files no longer fall back to the Windows default system ding.
+
+---
+
 ## Documentation & Tests
 
 * Full versioned changelog & progress log: `PROGRESS_DOCUMENTATION.txt`

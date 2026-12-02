@@ -291,6 +291,22 @@ overlay, and local Ollama LLM integration.
     RuntimeError on Windows; moved synchronous SND_MEMORY | SND_NODEFAULT
     playback onto a background daemon thread in toast_notifier.py).
 
+[v0.7.1 — 2026-12-02] Slash Command Usage Skeletons
+  Added:
+  - Added inline monospace usage skeletons beside every slash command in the
+    compact "/" autocomplete popup (e.g. /dc [in 10m|at 5pm] <#chan server|@user>: <msg>,
+    /wa [in 10m|at 5pm] <contact>: <msg>, /search <query>, /timer <secs> [label]).
+  - Removed fixed blank column padding on command labels so full skeletons fit
+    cleanly inside the popup width.
+
+[v0.7.2 — 2026-12-02] Instant Task Stop Fix
+  Fixed:
+  - Clicking Stop no longer waits for a blocking LLM or web request to finish
+    before letting you send another task. Added per-task generation IDs
+    (_task_id) and per-task cancel events in task_runner.py so cancel()
+    detaches the old worker, resets cursor/UI state to Idle immediately, and
+    silently ignores any stale output when the old thread finishes.
+
 
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
