@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.8.0 | Updated: 2026-12-02
+                   Current Version: v0.9.0 | Updated: 2026-12-02
 ================================================================================
 
 1. OVERVIEW
@@ -317,6 +317,15 @@ overlay, and local Ollama LLM integration.
   - "Create Desktop Shortcut (Vector)" button in Settings that creates
     Desktop\Vector.lnk pointing to wscript.exe + run_agent.vbs with vector.ico.
   - Applied vector.ico to Vector's root Tkinter window.
+
+[v0.9.0 — 2026-12-02] Native H.264 MP4 Screen Recording & Replay Playback
+  Added:
+  - Pure-Python Win32 Media Foundation H.264 MP4 encoder (mp4_encoder.py using
+    built-in mfplat.dll, mfreadwrite.dll, gdiplus.dll, ole32.dll — zero ffmpeg,
+    zero pip dependencies).
+  - Updated both record_screen() (/record) and ReplayBuffer.save_last()
+    (/record playback) to encode directly into universally playable H.264 .mp4
+    files (with graceful .avi fallback only if Media Foundation is absent).
 
 
 6. VERIFICATION STATUS

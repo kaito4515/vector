@@ -1152,8 +1152,18 @@ def record_screen(
         raise RuntimeError(f"Screen capture failed — no frames recorded{detail}.")
     elapsed = max(0.5, time.perf_counter() - start_t)
     actual_fps = max(1, min(fps, int(round(len(frames) / elapsed))))
-    _write_mjpeg_avi(avi_path, frames, width, height, actual_fps)
-    return avi_path, len(frames)
+
+    # Encode natively to H.264 .mp4 via Windows Media Foundation (zero external dependencies)
+    try:
+        import mp4_encoder
+
+        mp4_path = mp4_encoder.encode_jpegs_to_mp4(output_path, frames, width, height, actual_fps)
+        return mp4_path, len(frames)
+    except Exception:
+        # Fallback to MJPEG .avi only if Media Foundation is unavailable (e.g. Windows N without Media Pack)
+        avi_path = output_path.with_suffix(".avi")
+        _write_mjpeg_avi(avi_path, frames, width, height, actual_fps)
+        return avi_path, len(frames)
 
 
 class ReplayBuffer:
@@ -1240,9 +1250,17 @@ class ReplayBuffer:
         frame_bytes = [b for _, b in selected]
         span = max(0.5, selected[-1][0] - selected[0][0]) if len(selected) >= 2 else (len(selected) / float(self.fps))
         actual_fps = max(1, min(self.fps + 2, int(round(len(frame_bytes) / span))))
-        avi_path = output_path.with_suffix(".avi")
-        _write_mjpeg_avi(avi_path, frame_bytes, w, h, actual_fps)
-        return avi_path, len(frame_bytes), span
+
+        # Encode natively to H.264 .mp4 via Windows Media Foundation (zero external dependencies)
+        try:
+            import mp4_encoder
+
+            mp4_path = mp4_encoder.encode_jpegs_to_mp4(output_path, frame_bytes, w, h, actual_fps)
+            return mp4_path, len(frame_bytes), span
+        except Exception:
+            avi_path = output_path.with_suffix(".avi")
+            _write_mjpeg_avi(avi_path, frame_bytes, w, h, actual_fps)
+            return avi_path, len(frame_bytes), span
 
     def _loop(self) -> None:
         gdi32, gdiplus, ole32 = _init_gdi_capture()

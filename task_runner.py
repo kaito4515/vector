@@ -925,7 +925,7 @@ class TaskRunner:
             self.cursor.hide_now()
             ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             out_dir = Path.home() / "Videos" / "VectorRecordings"
-            out_file = out_dir / f"recording_{ts}.avi"
+            out_file = out_dir / f"recording_{ts}.mp4"
             self.on_log(f"Recording screen now for {duration:g}s... (click Stop to finish early)", "muted")
             saved, frame_count = win32_utils.record_screen(
                 out_file,
@@ -984,7 +984,7 @@ class TaskRunner:
             secs = max(1.0, min(float(buf.max_seconds), secs))
             ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             out_dir = Path.home() / "Videos" / "VectorRecordings"
-            out_file = out_dir / f"replay_{ts}.avi"
+            out_file = out_dir / f"replay_{ts}.mp4"
             saved, frame_count, span = buf.save_last(secs, out_file)
             self.cursor.show("Replay saved")
             self.cursor.pulse_click()
