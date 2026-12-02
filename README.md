@@ -4,6 +4,19 @@ A lightweight, 100% local Windows desktop AI assistant built in **pure Python 3*
 
 ---
 
+## Prerequisites
+
+1. **Install Python 3** (Windows 10/11 — includes Tkinter automatically):
+   * Download from [python.org/downloads](https://www.python.org/downloads/) *(check **"Add python.exe to PATH"** during setup)*, **or** install via PowerShell:
+     ```powershell
+     winget install Python.Python.3.13
+     ```
+   * **Zero `pip install` needed** — Vector uses only Python's built-in standard library and native Windows `ctypes`.
+2. **Optional — Install Ollama** (for AI chat, live web scraping, and writing in Hybrid/Full LLM mode):
+   * Download from [ollama.com](https://ollama.com/) and pull a model (e.g. `ollama run llama3.2`). Without Ollama, all offline desktop commands still work in **Python Only** mode.
+
+---
+
 ## Quick Start
 
 * **No console window (recommended)**: Double-click `run_agent.vbs`
@@ -80,8 +93,8 @@ Type `/` in the chat box to open the scrollable autocomplete menu:
 
 ### 1. Using Slash Commands (`/`)
 1. Click the **Vector** dock pill (or press `Ctrl+Shift+A`).
-2. Type `/` in the chat box — a scrollable command list pops up automatically.
-3. Keep typing to filter (e.g. `/rec`), use `Up`/`Down` to highlight, and press `Enter` (or click) to select.
+2. Type `/` in the chat box — a compact popup shows the top commands (`/clear`, `/search`, `/record`, `/record playback`, `/wa`, `/dc`, `/quit`).
+3. Keep typing to filter any other command (e.g. `/note`, `/ss`, `/stats`), use `Up`/`Down` to highlight, and press `Enter` (or click) to select.
 
 ### 2. Sending & Scheduling Messages (WhatsApp & Discord)
 * **WhatsApp (Web by default)**:

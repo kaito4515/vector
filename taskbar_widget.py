@@ -1356,16 +1356,16 @@ class TaskbarWidget:
         self._chat_canvas.bind("<MouseWheel>", self._on_chat_mousewheel)
         self._messages_frame.bind("<MouseWheel>", self._on_chat_mousewheel)
 
-        # 3. SCROLLABLE SLASH COMMAND POPUP (appears above composer when typing '/')
+        # 3. COMPACT SLASH COMMAND POPUP (shows top 7 key commands when typing '/', filters live)
         self._slash_commands: List[Tuple[str, bool, str]] = [
             ("/clear", False, "Clear chat & reset context"),
             ("/search", True, "Live web search & scrape"),
-            ("/ask", True, "Chat directly with Ollama"),
             ("/record", True, "Record screen (optional secs)"),
-            ("/record playback", True, "Save last N secs (replay buffer)"),
+            ("/record playback", True, "Save last N secs (replay)"),
             ("/wa", True, "WhatsApp (opt: in 10m / at 5pm)"),
             ("/dc", True, "Discord (opt: in 10m / at 5pm)"),
-            ("/schedule", True, "Schedule WhatsApp (when + msg)"),
+            ("/quit", False, "Exit Vector"),
+            ("/ask", True, "Chat directly with Ollama"),
             ("/ss", False, "Take an instant screenshot"),
             ("/open", True, "Launch an app or website"),
             ("/close", True, "Close a running app"),
@@ -1373,11 +1373,11 @@ class TaskbarWidget:
             ("/note", True, "Save a quick note"),
             ("/remind", True, "Set a reminder"),
             ("/timer", True, "Start a countdown timer"),
+            ("/schedule", True, "Schedule WhatsApp (when + msg)"),
             ("/clip", False, "Show clipboard history"),
             ("/stats", False, "Check RAM / CPU usage"),
             ("/py", True, "Force offline Python engine"),
             ("/help", False, "List all slash commands"),
-            ("/quit", False, "Exit Vector"),
         ]
         self._slash_visible = False
         self._slash_filtered: List[Tuple[str, bool, str]] = []
@@ -1389,35 +1389,11 @@ class TaskbarWidget:
             bg=BG_CARD,
             highlightthickness=1,
             highlightbackground=BORDER_SUBTLE,
+            padx=3,
+            pady=3,
         )
-        self._slash_canvas = tk.Canvas(
-            self._slash_popup,
-            bg=BG_CARD,
-            highlightthickness=0,
-            bd=0,
-            height=156,
-        )
-        self._slash_scroll = SlimScrollbar(self._slash_popup, self._slash_canvas, bg=BG_CARD)
-        self._slash_scroll.pack(side="right", fill="y", padx=(1, 2), pady=3)
-        self._scrollbars.append(self._slash_scroll)
-        self._slash_canvas.pack(side="left", fill="both", expand=True, padx=(3, 0), pady=3)
-
-        self._slash_inner = tk.Frame(self._slash_canvas, bg=BG_CARD)
-        self._slash_win_id = self._slash_canvas.create_window((0, 0), window=self._slash_inner, anchor="nw")
-        self._slash_inner.bind(
-            "<Configure>",
-            lambda _e: self._slash_canvas.configure(scrollregion=self._slash_canvas.bbox("all")),
-        )
-        self._slash_canvas.bind(
-            "<Configure>",
-            lambda e: self._slash_canvas.itemconfigure(self._slash_win_id, width=e.width),
-        )
-        self._slash_canvas.bind("<MouseWheel>", self._on_slash_mousewheel)
-        self._slash_inner.bind("<MouseWheel>", self._on_slash_mousewheel)
-
-    def _on_slash_mousewheel(self, event: tk.Event) -> str:
-        self._slash_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        return "break"
+        self._slash_inner = tk.Frame(self._slash_popup, bg=BG_CARD)
+        self._slash_inner.pack(fill="both", expand=True)
 
     def _hide_slash_popup(self) -> None:
         if self._slash_visible:
@@ -1433,7 +1409,7 @@ class TaskbarWidget:
             self._hide_slash_popup()
             return
         prefix = raw.lower()
-        matches = [item for item in self._slash_commands if item[0].startswith(prefix)]
+        matches = [item for item in self._slash_commands if item[0].startswith(prefix)][:7]
         if not matches:
             self._hide_slash_popup()
             return
@@ -1446,8 +1422,8 @@ class TaskbarWidget:
         self._slash_rows.clear()
 
         for i, (cmd, takes_arg, desc) in enumerate(matches):
-            row = tk.Frame(self._slash_inner, bg=BG_CARD, padx=8, pady=5, cursor="hand2")
-            row.pack(fill="x", padx=2, pady=1)
+            row = tk.Frame(self._slash_inner, bg=BG_CARD, padx=8, pady=4, cursor="hand2")
+            row.pack(fill="x", padx=1, pady=1)
             c_lbl = tk.Label(row, text=cmd, fg=TEXT_MAIN, bg=BG_CARD, font=("Consolas", 8, "bold"), anchor="w", width=16, cursor="hand2")
             c_lbl.pack(side="left")
             d_lbl = tk.Label(row, text=desc, fg=TEXT_SUB, bg=BG_CARD, font=("Segoe UI", 8), anchor="w", cursor="hand2")
@@ -1455,18 +1431,12 @@ class TaskbarWidget:
             for w in (row, c_lbl, d_lbl):
                 w.bind("<Button-1>", lambda _e, idx=i: self._select_slash_item(idx, execute=True))
                 w.bind("<Enter>", lambda _e, idx=i: self._highlight_slash_row(idx))
-                w.bind("<MouseWheel>", self._on_slash_mousewheel)
             self._slash_rows.append((row, c_lbl, d_lbl))
 
-        row_h = 28
-        vis_h = min(156, len(matches) * row_h + 6)
-        self._slash_canvas.configure(height=vis_h)
         self._slash_popup.place(relx=0.0, rely=1.0, x=14, y=-74, relwidth=1.0, width=-28, anchor="sw")
         self._slash_popup.lift()
         self._slash_visible = True
         self._highlight_slash_row(self._slash_idx)
-        self._slash_inner.update_idletasks()
-        self._slash_canvas.configure(scrollregion=self._slash_canvas.bbox("all"))
 
     def _highlight_slash_row(self, idx: int) -> None:
         if not self._slash_rows:
@@ -1477,11 +1447,6 @@ class TaskbarWidget:
             row.configure(bg=bg)
             c_lbl.configure(bg=bg, fg=TEXT_MAIN)
             d_lbl.configure(bg=bg, fg=TEXT_MAIN if i == self._slash_idx else TEXT_SUB)
-        # Keep highlighted row scrolled into view
-        total = len(self._slash_rows)
-        if total > 5:
-            frac = max(0.0, min(1.0, (self._slash_idx - 2) / max(1, total - 5)))
-            self._slash_canvas.yview_moveto(frac)
 
     def _select_slash_item(self, idx: int, execute: bool = False) -> None:
         if not (0 <= idx < len(self._slash_filtered)):
