@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.6.0 | Updated: 2026-12-02
+                   Current Version: v0.7.2 | Updated: 2026-12-02
 ================================================================================
 
 1. OVERVIEW

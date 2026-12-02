@@ -1,6 +1,6 @@
-# Vector — Local Desktop AI Agent (`v0.6.0`)
+# Vector — Local Desktop AI Agent (`v0.7.2`)
 
-A lightweight, 100% local Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, and local **Ollama** LLM integration.
+A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
 ---
 
