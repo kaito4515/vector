@@ -1357,28 +1357,28 @@ class TaskbarWidget:
         self._chat_canvas.bind("<MouseWheel>", self._on_chat_mousewheel)
         self._messages_frame.bind("<MouseWheel>", self._on_chat_mousewheel)
 
-        # 3. COMPACT SLASH COMMAND POPUP (shows top 7 key commands when typing '/', filters live)
+        # 3. COMPACT SLASH COMMAND POPUP (shows top 7 key commands with usage skeletons, filters live)
         self._slash_commands: List[Tuple[str, bool, str]] = [
             ("/clear", False, "Clear chat & reset context"),
-            ("/search", True, "Live web search & scrape"),
-            ("/record", True, "Record screen (optional secs)"),
-            ("/record playback", True, "Save last N secs (replay)"),
-            ("/wa", True, "WhatsApp (opt: in 10m / at 5pm)"),
-            ("/dc", True, "Discord (opt: in 10m / at 5pm)"),
+            ("/search", True, "<query>  (live web search)"),
+            ("/record", True, "[secs]  (record screen)"),
+            ("/record playback", True, "[secs|on|off]  (replay clip)"),
+            ("/wa", True, "[in 10m|at 5pm] <contact>: <msg>"),
+            ("/dc", True, "[in 10m|at 5pm] <#chan server|@user>: <msg>"),
             ("/update", False, "Check & install Vector update"),
             ("/quit", False, "Exit Vector"),
-            ("/ask", True, "Chat directly with Ollama"),
+            ("/ask", True, "<message>  (chat with LLM)"),
             ("/ss", False, "Take an instant screenshot"),
-            ("/open", True, "Launch an app or website"),
-            ("/close", True, "Close a running app"),
-            ("/web", True, "Google search in browser"),
-            ("/note", True, "Save a quick note"),
-            ("/remind", True, "Set a reminder"),
-            ("/timer", True, "Start a countdown timer"),
-            ("/schedule", True, "Schedule WhatsApp (when + msg)"),
+            ("/open", True, "<app | url>"),
+            ("/close", True, "<app>"),
+            ("/web", True, "<query>  (Google in browser)"),
+            ("/note", True, "<text>  (save note)"),
+            ("/remind", True, "<when> <message>"),
+            ("/timer", True, "<secs> [label]"),
+            ("/schedule", True, "<when> <contact>: <msg>"),
             ("/clip", False, "Show clipboard history"),
             ("/stats", False, "Check RAM / CPU usage"),
-            ("/py", True, "Force offline Python engine"),
+            ("/py", True, "<command>  (offline Python)"),
             ("/help", False, "List all slash commands"),
         ]
         self._slash_visible = False
@@ -1426,9 +1426,10 @@ class TaskbarWidget:
         for i, (cmd, takes_arg, desc) in enumerate(matches):
             row = tk.Frame(self._slash_inner, bg=BG_CARD, padx=8, pady=4, cursor="hand2")
             row.pack(fill="x", padx=1, pady=1)
-            c_lbl = tk.Label(row, text=cmd, fg=TEXT_MAIN, bg=BG_CARD, font=("Consolas", 8, "bold"), anchor="w", width=16, cursor="hand2")
-            c_lbl.pack(side="left")
-            d_lbl = tk.Label(row, text=desc, fg=TEXT_SUB, bg=BG_CARD, font=("Segoe UI", 8), anchor="w", cursor="hand2")
+            c_lbl = tk.Label(row, text=cmd, fg=TEXT_MAIN, bg=BG_CARD, font=("Consolas", 8, "bold"), anchor="w", cursor="hand2")
+            c_lbl.pack(side="left", padx=(0, 6))
+            d_font = ("Consolas", 8) if takes_arg else ("Segoe UI", 8)
+            d_lbl = tk.Label(row, text=desc, fg=TEXT_SUB, bg=BG_CARD, font=d_font, anchor="w", cursor="hand2")
             d_lbl.pack(side="left", fill="x", expand=True)
             for w in (row, c_lbl, d_lbl):
                 w.bind("<Button-1>", lambda _e, idx=i: self._select_slash_item(idx, execute=True))
