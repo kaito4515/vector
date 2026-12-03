@@ -47,6 +47,18 @@ MF_MT_DEFAULT_STRIDE = _GUID.from_str("644b4e48-1e02-4516-b0eb-c01ca9d49ac6")
 MFMediaType_Video = _GUID.from_str("73646976-0000-0010-8000-00aa00389b71")
 MFVideoFormat_H264 = _GUID.from_str("34363248-0000-0010-8000-00aa00389b71")
 MFVideoFormat_RGB32 = _GUID.from_str("00000016-0000-0010-8000-00aa00389b71")
+
+MFMediaType_Audio = _GUID.from_str("73647561-0000-0010-8000-00aa00389b71")
+MFAudioFormat_AAC = _GUID.from_str("00001610-0000-0010-8000-00aa00389b71")
+MFAudioFormat_PCM = _GUID.from_str("00000001-0000-0010-8000-00aa00389b71")
+MF_MT_AUDIO_NUM_CHANNELS = _GUID.from_str("37e48bf5-645e-4c5b-89de-ada9e29b696a")
+MF_MT_AUDIO_SAMPLES_PER_SECOND = _GUID.from_str("5faeeae7-0290-4c31-9e8a-c534f68d9dba")
+MF_MT_AUDIO_AVG_BYTES_PER_SECOND = _GUID.from_str("1aab75c8-cfef-451c-ab95-ac034b8e1731")
+MF_MT_AUDIO_BLOCK_ALIGNMENT = _GUID.from_str("322de230-9eeb-43bd-ab7a-ff412251541d")
+MF_MT_AUDIO_BITS_PER_SAMPLE = _GUID.from_str("f2deb57f-40fa-4764-aa33-ed4f2d1ff669")
+MF_MT_AAC_PAYLOAD_TYPE = _GUID.from_str("bfbabe79-7434-4d1c-94f0-72a3b9e17188")
+MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION = _GUID.from_str("7632f0e6-9538-4d61-acda-ea29c8c14456")
+
 MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS = _GUID.from_str("a634a91c-822b-41b9-a494-4de4643612b0")
 MF_SINK_WRITER_DISABLE_THROTTLING = _GUID.from_str("08b845d8-2b74-4afe-9d53-be16d2d5ae4f")
 
@@ -193,8 +205,11 @@ def encode_jpegs_to_mp4(
     height: int,
     fps: int,
     bitrate: int = 3_500_000,
+    audio_pcm: bytes | None = None,
+    audio_sample_rate: int = 48000,
+    audio_channels: int = 2,
 ) -> Path:
-    """Encode a list of in-memory JPEG frames into a standard H.264 .mp4 file via Windows Media Foundation."""
+    """Encode in-memory JPEG frames (+ optional 16-bit PCM system audio) into an H.264/AAC .mp4 file."""
     if not jpeg_frames:
         raise RuntimeError("No frames to encode.")
 
@@ -283,6 +298,10 @@ def encode_jpegs_to_mp4(
     writer = ctypes.c_void_p()
     out_type = ctypes.c_void_p()
     in_type = ctypes.c_void_p()
+    aud_out_type = ctypes.c_void_p()
+    aud_in_type = ctypes.c_void_p()
+    has_audio = False
+    audio_stream_idx = wintypes.DWORD(0)
 
     try:
         hr = mfplat.MFStartup(MF_VERSION, MFSTARTUP_LITE)
@@ -355,6 +374,44 @@ def encode_jpegs_to_mp4(
         if hr < 0:
             raise RuntimeError(f"IMFSinkWriter.SetInputMediaType failed (0x{hr & 0xFFFFFFFF:08X})")
 
+        # Optional AAC audio stream (48kHz / 44.1kHz stereo 16-bit PCM -> 128kbps AAC)
+        if audio_pcm and len(audio_pcm) >= 4096 and audio_sample_rate in (44100, 48000) and audio_channels in (1, 2):
+            try:
+                if mfplat.MFCreateMediaType(ctypes.byref(aud_out_type)) >= 0 and aud_out_type.value:
+                    ao_u32 = _vtable_fn(aud_out_type, 21, ctypes.c_long, ctypes.POINTER(_GUID), wintypes.UINT)
+                    ao_guid = _vtable_fn(aud_out_type, 24, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(_GUID))
+                    ao_guid(aud_out_type, ctypes.byref(MF_MT_MAJOR_TYPE), ctypes.byref(MFMediaType_Audio))
+                    ao_guid(aud_out_type, ctypes.byref(MF_MT_SUBTYPE), ctypes.byref(MFAudioFormat_AAC))
+                    ao_u32(aud_out_type, ctypes.byref(MF_MT_AUDIO_BITS_PER_SAMPLE), 16)
+                    ao_u32(aud_out_type, ctypes.byref(MF_MT_AUDIO_NUM_CHANNELS), audio_channels)
+                    ao_u32(aud_out_type, ctypes.byref(MF_MT_AUDIO_SAMPLES_PER_SECOND), audio_sample_rate)
+                    ao_u32(aud_out_type, ctypes.byref(MF_MT_AUDIO_AVG_BYTES_PER_SECOND), 16000)  # 128 kbps
+                    ao_u32(aud_out_type, ctypes.byref(MF_MT_AAC_PAYLOAD_TYPE), 0)
+                    ao_u32(aud_out_type, ctypes.byref(MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION), 0x29)
+
+                    hr_as = _vtable_fn(writer, 3, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD))(
+                        writer, aud_out_type, ctypes.byref(audio_stream_idx)
+                    )
+                    if hr_as >= 0 and mfplat.MFCreateMediaType(ctypes.byref(aud_in_type)) >= 0 and aud_in_type.value:
+                        ai_u32 = _vtable_fn(aud_in_type, 21, ctypes.c_long, ctypes.POINTER(_GUID), wintypes.UINT)
+                        ai_guid = _vtable_fn(aud_in_type, 24, ctypes.c_long, ctypes.POINTER(_GUID), ctypes.POINTER(_GUID))
+                        block_align = audio_channels * 2
+                        ai_guid(aud_in_type, ctypes.byref(MF_MT_MAJOR_TYPE), ctypes.byref(MFMediaType_Audio))
+                        ai_guid(aud_in_type, ctypes.byref(MF_MT_SUBTYPE), ctypes.byref(MFAudioFormat_PCM))
+                        ai_u32(aud_in_type, ctypes.byref(MF_MT_AUDIO_BITS_PER_SAMPLE), 16)
+                        ai_u32(aud_in_type, ctypes.byref(MF_MT_AUDIO_NUM_CHANNELS), audio_channels)
+                        ai_u32(aud_in_type, ctypes.byref(MF_MT_AUDIO_SAMPLES_PER_SECOND), audio_sample_rate)
+                        ai_u32(aud_in_type, ctypes.byref(MF_MT_AUDIO_BLOCK_ALIGNMENT), block_align)
+                        ai_u32(aud_in_type, ctypes.byref(MF_MT_AUDIO_AVG_BYTES_PER_SECOND), audio_sample_rate * block_align)
+
+                        hr_ai = _vtable_fn(writer, 4, ctypes.c_long, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p)(
+                            writer, audio_stream_idx.value, aud_in_type, None
+                        )
+                        if hr_ai >= 0:
+                            has_audio = True
+            except Exception:
+                has_audio = False
+
         hr = _vtable_fn(writer, 5, ctypes.c_long)(writer)
         if hr < 0:
             raise RuntimeError(f"IMFSinkWriter.BeginWriting failed (0x{hr & 0xFFFFFFFF:08X})")
@@ -406,12 +463,57 @@ def encode_jpegs_to_mp4(
         if written == 0:
             raise RuntimeError("No frames were written to MP4.")
 
+        # Write AAC audio samples trimmed/padded to match total video duration
+        if has_audio and audio_pcm:
+            block_align = audio_channels * 2
+            video_dur_sec = written / float(fps)
+            max_audio_bytes = int(round(video_dur_sec * audio_sample_rate)) * block_align
+            trimmed_pcm = audio_pcm[:max_audio_bytes]
+            if len(trimmed_pcm) < max_audio_bytes:
+                trimmed_pcm += bytes(max_audio_bytes - len(trimmed_pcm))
+            chunk_frames = 1024
+            chunk_bytes = chunk_frames * block_align
+            total_samples_written = 0
+            offset = 0
+            while offset < len(trimmed_pcm):
+                chunk = trimmed_pcm[offset : offset + chunk_bytes]
+                n_frames = len(chunk) // block_align
+                if n_frames <= 0:
+                    break
+                actual_len = n_frames * block_align
+                abuf = ctypes.c_void_p()
+                asample = ctypes.c_void_p()
+                try:
+                    if mfplat.MFCreateMemoryBuffer(actual_len, ctypes.byref(abuf)) >= 0 and abuf.value:
+                        p_aud = ctypes.c_void_p()
+                        if _vtable_fn(
+                            abuf, 3, ctypes.c_long,
+                            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)
+                        )(abuf, ctypes.byref(p_aud), None, None) >= 0 and p_aud.value:
+                            ctypes.memmove(p_aud, chunk, actual_len)
+                            _vtable_fn(abuf, 4, ctypes.c_long)(abuf)
+                            _vtable_fn(abuf, 6, ctypes.c_long, wintypes.DWORD)(abuf, actual_len)
+                            if mfplat.MFCreateSample(ctypes.byref(asample)) >= 0 and asample.value:
+                                ts_100ns = (total_samples_written * 10_000_000) // audio_sample_rate
+                                dur_100ns = (n_frames * 10_000_000) // audio_sample_rate
+                                _vtable_fn(asample, 42, ctypes.c_long, ctypes.c_void_p)(asample, abuf)
+                                _vtable_fn(asample, 36, ctypes.c_long, ctypes.c_int64)(asample, ts_100ns)
+                                _vtable_fn(asample, 38, ctypes.c_long, ctypes.c_int64)(asample, dur_100ns)
+                                write_sample_fn(writer, audio_stream_idx.value, asample)
+                                total_samples_written += n_frames
+                finally:
+                    _com_release(asample)
+                    _com_release(abuf)
+                offset += actual_len
+
         hr = _vtable_fn(writer, 11, ctypes.c_long)(writer)
         if hr < 0:
             raise RuntimeError(f"IMFSinkWriter.Finalize failed (0x{hr & 0xFFFFFFFF:08X})")
 
         return mp4_path
     finally:
+        _com_release(aud_in_type)
+        _com_release(aud_out_type)
         _com_release(in_type)
         _com_release(out_type)
         _com_release(writer)

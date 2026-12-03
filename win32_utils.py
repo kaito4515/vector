@@ -1038,62 +1038,31 @@ def record_screen(
     duration_sec: float = 10.0,
     fps: int = 12,
     cancel_event: Optional[threading.Event] = None,
+    include_audio: bool = True,
 ) -> Tuple[Path, int]:
-    """Record the primary screen immediately for duration_sec seconds.
+    """Record the primary screen + system audio immediately for duration_sec seconds.
 
-    Uses ffmpeg (.mp4) if available on PATH, otherwise falls back to built-in Windows .NET
-    screen capture packed into a playable MJPEG .avi file (zero external dependencies).
-    Returns (saved_path, frame_count_or_seconds).
+    Uses native Win32 GDI/GDI+ capture + WASAPI system audio loopback, encoded to a
+    universally playable H.264 + AAC .mp4 via Windows Media Foundation (zero dependencies).
+    Returns (saved_path, frame_count).
     """
     duration = max(1.0, min(600.0, float(duration_sec)))
     fps = max(4, min(30, int(fps)))
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if ffmpeg_bin:
-        mp4_path = output_path.with_suffix(".mp4")
-        cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-f", "gdigrab",
-            "-framerate", str(fps),
-            "-t", f"{duration:.2f}",
-            "-i", "desktop",
-            "-c:v", "libx264",
-            "-preset", "ultrafast",
-            "-pix_fmt", "yuv420p",
-            str(mp4_path),
-        ]
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        start_t = time.time()
-        while proc.poll() is None:
-            if cancel_event is not None and cancel_event.is_set():
-                try:
-                    if proc.stdin:
-                        proc.stdin.write(b"q\n")
-                        proc.stdin.flush()
-                except Exception:
-                    pass
-                try:
-                    proc.wait(timeout=3.0)
-                except Exception:
-                    proc.terminate()
-                break
-            if time.time() - start_t > duration + 10.0:
-                proc.terminate()
-                break
-            time.sleep(0.1)
-        if mp4_path.exists() and mp4_path.stat().st_size > 0:
-            return mp4_path, int(round(min(duration, max(1.0, time.time() - start_t)) * fps))
+    # Start native WASAPI system audio loopback capture in parallel
+    audio_cap = None
+    if include_audio:
+        try:
+            import audio_capture
 
-    # Zero-dependency native Win32 GDI + GDI+ in-memory capture packed into MJPEG AVI (no PowerShell, no temp files)
-    avi_path = output_path.with_suffix(".avi")
+            audio_cap = audio_capture.SystemAudioLoopback(max_seconds=duration + 5.0)
+            if not audio_cap.start(wait_ready_sec=0.5):
+                audio_cap.stop(clear_buffer=True)
+                audio_cap = None
+        except Exception:
+            audio_cap = None
+
     gdi32, gdiplus, ole32 = _init_gdi_capture()
     width, height = get_screen_size()
 
@@ -1101,6 +1070,8 @@ def record_screen(
     si = _GdiplusStartupInput(1, None, False, False)
     st_start = gdiplus.GdiplusStartup(ctypes.byref(token), ctypes.byref(si), None)
     if st_start != 0:
+        if audio_cap is not None:
+            audio_cap.stop(clear_buffer=True)
         raise RuntimeError(f"Failed to initialize Windows GDI+ for screen recording (status={st_start}).")
 
     frames: List[bytes] = []
@@ -1142,23 +1113,52 @@ def record_screen(
                     time.sleep(chunk)
                     sleep_s -= chunk
     finally:
+        end_actual = time.perf_counter()
         gdi32.DeleteObject(hbmp)
         gdi32.DeleteDC(memdc)
         user32.ReleaseDC(0, hdc)
         gdiplus.GdiplusShutdown(token)
 
+    audio_pcm: Optional[bytes] = None
+    audio_sr = 48000
+    audio_ch = 2
+    if audio_cap is not None:
+        try:
+            audio_cap.stop(clear_buffer=False)
+            audio_pcm, audio_sr, audio_ch = audio_cap.extract_pcm(start_t, end_actual)
+        except Exception:
+            audio_pcm = None
+        finally:
+            audio_cap.stop(clear_buffer=True)
+
     if not frames:
         detail = f" ({last_err})" if last_err else ""
         raise RuntimeError(f"Screen capture failed — no frames recorded{detail}.")
-    elapsed = max(0.5, time.perf_counter() - start_t)
+    elapsed = max(0.5, end_actual - start_t)
     actual_fps = max(1, min(fps, int(round(len(frames) / elapsed))))
 
-    # Encode natively to H.264 .mp4 via Windows Media Foundation (zero external dependencies)
+    # Encode natively to H.264 + AAC .mp4 via Windows Media Foundation (zero external dependencies)
     try:
         import mp4_encoder
 
-        mp4_path = mp4_encoder.encode_jpegs_to_mp4(output_path, frames, width, height, actual_fps)
-        return mp4_path, len(frames)
+        try:
+            mp4_path = mp4_encoder.encode_jpegs_to_mp4(
+                output_path,
+                frames,
+                width,
+                height,
+                actual_fps,
+                audio_pcm=audio_pcm,
+                audio_sample_rate=audio_sr,
+                audio_channels=audio_ch,
+            )
+            return mp4_path, len(frames)
+        except Exception:
+            if audio_pcm:
+                # Retry video-only MP4 if AAC encoding fails for any reason
+                mp4_path = mp4_encoder.encode_jpegs_to_mp4(output_path, frames, width, height, actual_fps)
+                return mp4_path, len(frames)
+            raise
     except Exception:
         # Fallback to MJPEG .avi only if Media Foundation is unavailable (e.g. Windows N without Media Pack)
         avi_path = output_path.with_suffix(".avi")
@@ -1169,21 +1169,30 @@ def record_screen(
 class ReplayBuffer:
     """Ultra-lightweight rolling RAM ring-buffer for instant playback clipping (ShadowPlay-style).
 
-    Captures downscaled (max 960px wide) JPEG Q55 frames at ~6 FPS into a bounded deque.
-    Zero disk writes while running; typical footprint ~10-15 MB RAM for 60s and ~1-2% CPU.
+    Captures downscaled (max 960px wide) JPEG Q55 frames plus WASAPI system audio loopback
+    into bounded RAM ring buffers. Zero disk writes while running.
     """
 
-    def __init__(self, max_seconds: int = 60, fps: int = 12, max_width: int = 960, quality: int = 55) -> None:
+    def __init__(
+        self,
+        max_seconds: int = 60,
+        fps: int = 12,
+        max_width: int = 960,
+        quality: int = 55,
+        include_audio: bool = True,
+    ) -> None:
         self.max_seconds = max(10, min(180, int(max_seconds)))
         self.fps = max(2, min(24, int(fps)))
         self.max_width = max(480, int(max_width))
         self.quality = max(30, min(85, int(quality)))
+        self.include_audio = bool(include_audio)
         self._lock = threading.Lock()
         self._frames: deque[Tuple[float, bytes]] = deque(maxlen=self.max_seconds * self.fps + 12)
         self._width = 0
         self._height = 0
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._audio = None
 
     def reconfigure(self, fps: Optional[int] = None, max_seconds: Optional[int] = None) -> None:
         """Update FPS / max_seconds live and resize the ring buffer cleanly."""
@@ -1211,6 +1220,16 @@ class ReplayBuffer:
         self._stop_event.clear()
         self._thread = threading.Thread(target=self._loop, name="VectorReplayBuffer", daemon=True)
         self._thread.start()
+        if self.include_audio:
+            try:
+                import audio_capture
+
+                self._audio = audio_capture.SystemAudioLoopback(max_seconds=self.max_seconds)
+                if not self._audio.start(wait_ready_sec=0.4):
+                    self._audio.stop(clear_buffer=True)
+                    self._audio = None
+            except Exception:
+                self._audio = None
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -1218,6 +1237,12 @@ class ReplayBuffer:
         if t is not None and t.is_alive():
             t.join(timeout=1.5)
         self._thread = None
+        if self._audio is not None:
+            try:
+                self._audio.stop(clear_buffer=True)
+            except Exception:
+                pass
+            self._audio = None
         with self._lock:
             self._frames.clear()
 
@@ -1226,15 +1251,23 @@ class ReplayBuffer:
             n = len(self._frames)
             total_bytes = sum(len(b) for _, b in self._frames)
             span = (self._frames[-1][0] - self._frames[0][0]) if n >= 2 else 0.0
+        audio_running = False
+        if self._audio is not None:
+            try:
+                total_bytes += self._audio.ram_bytes()
+                audio_running = self._audio.is_running
+            except Exception:
+                pass
         return {
             "running": self.is_running,
+            "audio": audio_running,
             "frames": n,
             "buffered_sec": round(span, 1),
             "ram_mb": round(total_bytes / (1024 * 1024), 2),
         }
 
     def save_last(self, seconds: float, output_path: Path) -> Tuple[Path, int, float]:
-        """Dump the last `seconds` from the ring buffer into a playable MJPEG .avi immediately."""
+        """Dump the last `seconds` (video + system audio) from the ring buffer into a playable H.264+AAC .mp4."""
         req_secs = max(1.0, min(float(self.max_seconds), float(seconds)))
         now = time.perf_counter()
         cutoff = now - req_secs
@@ -1251,12 +1284,37 @@ class ReplayBuffer:
         span = max(0.5, selected[-1][0] - selected[0][0]) if len(selected) >= 2 else (len(selected) / float(self.fps))
         actual_fps = max(1, min(self.fps + 2, int(round(len(frame_bytes) / span))))
 
-        # Encode natively to H.264 .mp4 via Windows Media Foundation (zero external dependencies)
+        audio_pcm: Optional[bytes] = None
+        audio_sr = 48000
+        audio_ch = 2
+        if self._audio is not None:
+            try:
+                audio_end = selected[-1][0] + (1.0 / float(actual_fps))
+                audio_pcm, audio_sr, audio_ch = self._audio.extract_pcm(selected[0][0], audio_end)
+            except Exception:
+                audio_pcm = None
+
+        # Encode natively to H.264 + AAC .mp4 via Windows Media Foundation (zero external dependencies)
         try:
             import mp4_encoder
 
-            mp4_path = mp4_encoder.encode_jpegs_to_mp4(output_path, frame_bytes, w, h, actual_fps)
-            return mp4_path, len(frame_bytes), span
+            try:
+                mp4_path = mp4_encoder.encode_jpegs_to_mp4(
+                    output_path,
+                    frame_bytes,
+                    w,
+                    h,
+                    actual_fps,
+                    audio_pcm=audio_pcm,
+                    audio_sample_rate=audio_sr,
+                    audio_channels=audio_ch,
+                )
+                return mp4_path, len(frame_bytes), span
+            except Exception:
+                if audio_pcm:
+                    mp4_path = mp4_encoder.encode_jpegs_to_mp4(output_path, frame_bytes, w, h, actual_fps)
+                    return mp4_path, len(frame_bytes), span
+                raise
         except Exception:
             avi_path = output_path.with_suffix(".avi")
             _write_mjpeg_avi(avi_path, frame_bytes, w, h, actual_fps)

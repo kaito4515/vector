@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.9.0 | Updated: 2026-12-02
+                   Current Version: v0.10.0 | Updated: 2026-12-03
 ================================================================================
 
 1. OVERVIEW
@@ -326,6 +326,16 @@ overlay, and local Ollama LLM integration.
   - Updated both record_screen() (/record) and ReplayBuffer.save_last()
     (/record playback) to encode directly into universally playable H.264 .mp4
     files (with graceful .avi fallback only if Media Foundation is absent).
+
+[v0.10.0 — 2026-12-03] Native System Audio Recording (WASAPI Loopback + AAC MP4)
+  Added:
+  - Pure-Python Windows WASAPI loopback system audio recorder (audio_capture.py)
+    capturing desktop playback audio (videos, games, music, calls) as synced
+    16-bit stereo PCM with automatic silence padding during quiet intervals.
+  - Added Media Foundation AAC audio stream encoding (MFAudioFormat_AAC, 128 kbps)
+    to mp4_encoder.py, muxing H.264 video + AAC audio into a single .mp4 file.
+  - Wired rolling and one-shot system audio capture into both record_screen()
+    (/record) and ReplayBuffer (/record playback) in win32_utils.py.
 
 
 6. VERIFICATION STATUS
