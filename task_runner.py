@@ -125,21 +125,23 @@ class TaskRunner:
         label: str = "Thinking...",
         cancel_ev: threading.Event | None = None,
     ) -> threading.Event:
-        """Continuously glide the ghost cursor across varied screen waypoints while thinking."""
+        """Gently glide the ghost cursor within a compact zone near the bottom-right widget while thinking."""
         stop_ev = threading.Event()
         active_cancel = cancel_ev or self._cancel_event
         work_l, work_t, work_r, work_b = win32_utils.get_work_area()
-        pad_x = max(80, int((work_r - work_l) * 0.10))
-        pad_y = max(70, int((work_b - work_t) * 0.12))
+        min_x = max(work_l + 40, work_r - 420)
+        max_x = max(min_x + 40, work_r - 55)
+        min_y = max(work_t + 40, work_b - 260)
+        max_y = max(min_y + 40, work_b - 45)
 
         def _wander() -> None:
             while not stop_ev.is_set() and not active_cancel.is_set():
-                tx = random.randint(work_l + pad_x, max(work_l + pad_x + 10, work_r - pad_x))
-                ty = random.randint(work_t + pad_y, max(work_t + pad_y + 10, work_b - pad_y))
-                dur = random.randint(420, 760)
+                tx = random.randint(min_x, max_x)
+                ty = random.randint(min_y, max_y)
+                dur = random.randint(520, 880)
                 self.cursor.move_to(tx, ty, label=label, duration_ms=dur, wait=False)
-                # Wait for glide + brief natural pause before next waypoint
-                wait_s = (dur / 1000.0) + random.uniform(0.25, 0.65)
+                # Calm glide + brief natural pause near the widget
+                wait_s = (dur / 1000.0) + random.uniform(0.45, 0.95)
                 if stop_ev.wait(wait_s) or active_cancel.is_set():
                     break
 

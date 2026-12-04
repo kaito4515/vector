@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.10.2 | Updated: 2026-12-04
+                   Current Version: v0.10.3 | Updated: 2026-12-04
 ================================================================================
 
 1. OVERVIEW
@@ -359,6 +359,13 @@ overlay, and local Ollama LLM integration.
     uninitialized Shell_TrayWnd rects at boot (win32_utils.py), verified actual
     window coordinates (winfo_x/winfo_y) in _sync_to_taskbar(), clamped bounds
     strictly on-screen, and added post-startup re-anchoring (taskbar_widget.py).
+
+[v0.10.3 — 2026-12-04] Calm Thinking Cursor Near Widget
+  Improved:
+  - Constrained ghost cursor thinking motion (_start_thinking_wander in
+    task_runner.py) to a compact bottom-right area near the Vector widget with
+    calmer glide durations (520-880ms) and pauses (0.45-0.95s) instead of
+    wandering across the entire screen.
 
 
 6. VERIFICATION STATUS
