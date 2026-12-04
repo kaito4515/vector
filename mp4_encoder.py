@@ -67,16 +67,32 @@ def _pack_u64_pair(high: int, low: int) -> int:
     return ((int(high) & 0xFFFFFFFF) << 32) | (int(low) & 0xFFFFFFFF)
 
 
+_VTABLE_CACHE: dict[tuple, object] = {}
+_RELEASE_FN_TYPE = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+
+
 def _vtable_fn(com_ptr: ctypes.c_void_p, index: int, restype, *argtypes):
-    vtbl = ctypes.cast(com_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
-    fn_type = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)
-    return fn_type(vtbl[index])
+    vtbl_ptr = ctypes.cast(com_ptr, ctypes.POINTER(ctypes.c_void_p))[0]
+    key = (int(vtbl_ptr), index, restype, argtypes)
+    cached = _VTABLE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    fn_addr = ctypes.cast(vtbl_ptr, ctypes.POINTER(ctypes.c_void_p))[index]
+    fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(fn_addr)
+    _VTABLE_CACHE[key] = fn
+    return fn
 
 
 def _com_release(ptr: ctypes.c_void_p) -> None:
     if ptr and ptr.value:
         try:
-            _vtable_fn(ptr, 2, ctypes.c_ulong)(ptr)
+            vtbl_ptr = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0]
+            key = (int(vtbl_ptr), 2, "release")
+            fn = _VTABLE_CACHE.get(key)
+            if fn is None:
+                fn = _RELEASE_FN_TYPE(ctypes.cast(vtbl_ptr, ctypes.POINTER(ctypes.c_void_p))[2])
+                _VTABLE_CACHE[key] = fn
+            fn(ptr)
         except Exception:
             pass
 

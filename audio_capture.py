@@ -88,6 +88,9 @@ def _guids_equal(a: _GUID, b: _GUID) -> bool:
     return ctypes.string_at(ctypes.byref(a), 16) == ctypes.string_at(ctypes.byref(b), 16)
 
 
+_SILENCE_STEREO_1S = bytes(48000 * 4)
+
+
 def _convert_to_stereo_s16(
     raw: bytes,
     n_frames: int,
@@ -101,42 +104,48 @@ def _convert_to_stereo_s16(
 
     if is_float and bits_per_sample == 32:
         floats = array.array("f")
-        floats.frombytes(raw[: n_frames * src_channels * 4])
+        floats.frombytes(memoryview(raw)[: n_frames * src_channels * 4])
+        if src_channels == 2:
+            # Fast stereo path: single comprehension over interleaved L/R floats
+            return array.array(
+                "h",
+                (
+                    32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0))
+                    for v in floats
+                ),
+            ).tobytes()
+        if src_channels > 2:
+            # Multi-channel (e.g. 5.1/7.1): keep Front Left + Front Right
+            out = array.array("h", [0] * (n_frames * 2))
+            left = floats[0::src_channels]
+            right = floats[1::src_channels]
+            out[0::2] = array.array("h", (32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0)) for v in left))
+            out[1::2] = array.array("h", (32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0)) for v in right))
+            return out.tobytes()
+        # Mono -> Stereo
+        mono = array.array("h", (32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0)) for v in floats))
         out = array.array("h", [0] * (n_frames * 2))
-        if src_channels >= 2:
-            for i in range(n_frames):
-                base = i * src_channels
-                l = floats[base]
-                r = floats[base + 1]
-                out[i * 2] = max(-32767, min(32767, int(l * 32767.0)))
-                out[i * 2 + 1] = max(-32767, min(32767, int(r * 32767.0)))
-        else:
-            for i in range(n_frames):
-                v = max(-32767, min(32767, int(floats[i] * 32767.0)))
-                out[i * 2] = v
-                out[i * 2 + 1] = v
+        out[0::2] = mono
+        out[1::2] = mono
         return out.tobytes()
 
     if (not is_float) and bits_per_sample == 16:
         if src_channels == 2:
             return raw[: n_frames * 4]
         shorts = array.array("h")
-        shorts.frombytes(raw[: n_frames * src_channels * 2])
+        shorts.frombytes(memoryview(raw)[: n_frames * src_channels * 2])
         out = array.array("h", [0] * (n_frames * 2))
         if src_channels == 1:
-            for i in range(n_frames):
-                v = shorts[i]
-                out[i * 2] = v
-                out[i * 2 + 1] = v
+            out[0::2] = shorts
+            out[1::2] = shorts
         else:
-            for i in range(n_frames):
-                base = i * src_channels
-                out[i * 2] = shorts[base]
-                out[i * 2 + 1] = shorts[base + 1]
+            out[0::2] = shorts[0::src_channels]
+            out[1::2] = shorts[1::src_channels]
         return out.tobytes()
 
     # Fallback: return silence of exact length
-    return bytes(n_frames * 4)
+    byte_len = n_frames * 4
+    return _SILENCE_STEREO_1S[:byte_len] if byte_len <= len(_SILENCE_STEREO_1S) else bytes(byte_len)
 
 
 class LoopbackAudioRecorder:
@@ -380,7 +389,8 @@ class LoopbackAudioRecorder:
                     now = time.perf_counter()
                     if nf > 0:
                         if (flags.value & AUDCLNT_BUFFERFLAGS_SILENT) or not p_data.value:
-                            pcm = bytes(nf * 4)
+                            blen = nf * 4
+                            pcm = _SILENCE_STEREO_1S[:blen] if blen <= len(_SILENCE_STEREO_1S) else bytes(blen)
                         else:
                             raw = ctypes.string_at(p_data.value, nf * bytes_per_src_frame)
                             pcm = _convert_to_stereo_s16(raw, nf, src_ch, src_bits, is_float)
@@ -399,7 +409,11 @@ class LoopbackAudioRecorder:
                     if gap >= 0.04:
                         sil_frames = min(int(round(gap * self.sample_rate)), self.sample_rate // 2)
                         if sil_frames > 0:
-                            self._append_chunk(now, bytes(sil_frames * 4))
+                            blen = sil_frames * 4
+                            self._append_chunk(
+                                now,
+                                _SILENCE_STEREO_1S[:blen] if blen <= len(_SILENCE_STEREO_1S) else bytes(blen),
+                            )
                             last_audio_ts = now
                     self._stop_event.wait(0.015)
         except Exception as exc:

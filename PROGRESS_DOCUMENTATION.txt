@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.10.0 | Updated: 2026-12-03
+                   Current Version: v0.10.1 | Updated: 2026-12-04
 ================================================================================
 
 1. OVERVIEW
@@ -336,6 +336,21 @@ overlay, and local Ollama LLM integration.
     to mp4_encoder.py, muxing H.264 video + AAC audio into a single .mp4 file.
   - Wired rolling and one-shot system audio capture into both record_screen()
     (/record) and ReplayBuffer (/record playback) in win32_utils.py.
+
+[v0.10.1 — 2026-12-04] Widget-Matched Icon & Core Performance Optimizations
+  Improved:
+  - Redesigned vector.ico in desktop_shortcut.py to match Vector's exact curved
+    borderless widget cursor (quadratic B-spline matching Tkinter smooth=True,
+    #38BDF8 body, #BAE6FD inner highlight sheen, soft drop shadow) on a sleek
+    rounded dark-black square (#0D1117 with #21262D rim), with bbox early-out.
+  Optimized:
+  - Adaptive taskbar polling in taskbar_widget.py (35ms while sliding, 250ms
+    when stationary -> ~85% fewer idle timer wakeups).
+  - Cached COM vtable callables in mp4_encoder.py and GDI+ JPEG EncoderParameters
+    in win32_utils.py to eliminate per-frame ctypes allocations during recording
+    and Instant Replay.
+  - Faster stereo float32->int16 PCM conversion using memoryview/array slices
+    and pre-allocated silence buffers in audio_capture.py.
 
 
 6. VERIFICATION STATUS

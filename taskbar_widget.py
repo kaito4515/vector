@@ -3180,13 +3180,23 @@ class TaskbarWidget:
     # ------------------------------------------------------------------
 
     def _start_taskbar_tracker(self) -> None:
+        # Adaptive polling: 35ms while taskbar is sliding (auto-hide), 250ms when stationary (~85% fewer idle wakeups)
+        still_ticks = 0
+
         def _tick() -> None:
-            self._sync_to_taskbar(force=False)
-            self._track_timer = self.root.after(35, _tick)
+            nonlocal still_ticks
+            moved = self._sync_to_taskbar(force=False)
+            if moved:
+                still_ticks = 0
+                delay = 35
+            else:
+                still_ticks = min(still_ticks + 1, 20)
+                delay = 35 if still_ticks < 8 else 250
+            self._track_timer = self.root.after(delay, _tick)
 
         self._track_timer = self.root.after(35, _tick)
 
-    def _sync_to_taskbar(self, force: bool = False) -> None:
+    def _sync_to_taskbar(self, force: bool = False) -> bool:
         sw, sh = win32_utils.get_screen_size()
         tb_l, tb_t, tb_r, tb_b = win32_utils.get_taskbar_rect()
 
@@ -3206,7 +3216,7 @@ class TaskbarWidget:
 
         pos = (int(dx), int(dy))
         if not force and pos == self._last_dock_pos:
-            return
+            return False
 
         self._last_dock_pos = pos
         self.dock.geometry(f"{self.DOCK_W}x{self.DOCK_H}+{pos[0]}+{pos[1]}")
@@ -3219,6 +3229,7 @@ class TaskbarWidget:
             self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{my}")
         if self._menu_open:
             win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+        return True
 
     def get_notif_anchor(self) -> Tuple[int, int, int, int]:
         """Return (x, top_y, width, height) so toasts anchor cleanly right above the widget."""

@@ -847,6 +847,27 @@ def _com_release(ptr: ctypes.c_void_p) -> None:
         fn(ptr)
 
 
+_JPEG_ENC_PARAMS_CACHE: Dict[int, Tuple[wintypes.ULONG, _EncoderParameters]] = {}
+
+
+def _get_jpeg_encoder_params(jpeg_quality: int) -> _EncoderParameters:
+    q = max(20, min(95, int(jpeg_quality)))
+    cached = _JPEG_ENC_PARAMS_CACHE.get(q)
+    if cached is not None:
+        return cached[1]
+    q_val = wintypes.ULONG(q)
+    ep = _EncoderParameters()
+    ep.Count = 1
+    ep.Parameter[0] = _EncoderParameter(
+        _GUID_ENCODER_QUALITY,
+        1,
+        4,  # EncoderParameterValueTypeLong
+        ctypes.cast(ctypes.pointer(q_val), ctypes.c_void_p),
+    )
+    _JPEG_ENC_PARAMS_CACHE[q] = (q_val, ep)
+    return ep
+
+
 def _encode_hbitmap_in_memory(
     gdiplus,
     ole32,
@@ -864,18 +885,7 @@ def _encode_hbitmap_in_memory(
         hr = ole32.CreateStreamOnHGlobal(None, True, ctypes.byref(stream))
         if hr != 0 or not stream.value:
             return None, f"CreateStreamOnHGlobal hr={hr}"
-        ep_ptr = None
-        if jpeg_quality is not None:
-            q_val = wintypes.ULONG(max(20, min(95, int(jpeg_quality))))
-            ep = _EncoderParameters()
-            ep.Count = 1
-            ep.Parameter[0] = _EncoderParameter(
-                _GUID_ENCODER_QUALITY,
-                1,
-                4,  # EncoderParameterValueTypeLong
-                ctypes.cast(ctypes.pointer(q_val), ctypes.c_void_p),
-            )
-            ep_ptr = ctypes.byref(ep)
+        ep_ptr = ctypes.byref(_get_jpeg_encoder_params(jpeg_quality)) if jpeg_quality is not None else None
         st2 = gdiplus.GdipSaveImageToStream(gp_bmp, stream, ctypes.byref(clsid), ep_ptr)
         if st2 != 0:
             return None, f"GdipSaveImageToStream status={st2}"

@@ -67,79 +67,175 @@ def _dist_to_poly_edge(px: float, py: float, poly: list[Tuple[float, float]]) ->
     return best
 
 
+def _smooth_closed_polygon(
+    ctrl_pts: list[Tuple[float, float]],
+    steps_per_seg: int = 8,
+) -> list[Tuple[float, float]]:
+    """Evaluate a closed quadratic B-spline matching Tkinter's create_polygon(..., smooth=True)."""
+    n = len(ctrl_pts)
+    if n < 3:
+        return list(ctrl_pts)
+    out: list[Tuple[float, float]] = []
+    inv_steps = 1.0 / float(steps_per_seg)
+    for i in range(n):
+        px0, py0 = ctrl_pts[i - 1]
+        px1, py1 = ctrl_pts[i]
+        px2, py2 = ctrl_pts[(i + 1) % n]
+        m0x, m0y = (px0 + px1) * 0.5, (py0 + py1) * 0.5
+        m1x, m1y = (px1 + px2) * 0.5, (py1 + py2) * 0.5
+        for s in range(steps_per_seg):
+            t = s * inv_steps
+            u = 1.0 - t
+            u2 = u * u
+            t2 = t * t
+            ut2 = 2.0 * u * t
+            out.append((u2 * m0x + ut2 * px1 + t2 * m1x, u2 * m0y + ut2 * py1 + t2 * m1y))
+    return out
+
+
+def _poly_bbox(poly: list[Tuple[float, float]], pad: float = 2.0) -> Tuple[float, float, float, float]:
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    return min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
+
+
+def _poly_sdf(
+    x: float,
+    y: float,
+    poly: list[Tuple[float, float]],
+    bbox: Tuple[float, float, float, float],
+) -> float:
+    """Fast signed distance to polygon (negative inside, positive outside) with bbox early-out."""
+    if x < bbox[0] or x > bbox[2] or y < bbox[1] or y > bbox[3]:
+        return 999.0
+    edge_d = _dist_to_poly_edge(x, y, poly)
+    return -edge_d if _point_in_poly(x, y, poly) else edge_d
+
+
 def _render_vector_icon_png(size: int = 256) -> bytes:
-    """Render a sleek rounded black square icon with the Vector cursor centered inside."""
+    """Render a sleek rounded black square icon with Vector's exact curved widget cursor + inner sheen."""
     half = size * 0.5
     box_half = size * 0.445
     radius = size * 0.215
-
-    # Sleek modern Vector cursor pointer normalized to [0, 1] and centered nicely
-    cursor_norm = [
-        (0.32, 0.20),  # Tip
-        (0.32, 0.76),  # Left bottom
-        (0.455, 0.635),  # Inner left notch
-        (0.555, 0.825),  # Tail bottom-left
-        (0.645, 0.78),  # Tail bottom-right
-        (0.545, 0.59),  # Inner right notch
-        (0.715, 0.59),  # Right wing
-    ]
-    poly = [(x * size, y * size) for x, y in cursor_norm]
-    stroke_w = size * 0.022
     rim_w = size * 0.014
+
+    # Exact curved borderless cursor + inner sheen control points from taskbar_widget.py
+    raw_icon = [
+        (0.0, 0.0), (0.2, 2.5), (0.8, 12.5), (2.0, 21.5),
+        (4.6, 22.2), (7.8, 18.2), (10.8, 16.4), (16.8, 15.6),
+        (19.6, 13.8), (18.2, 11.2), (10.5, 5.4), (2.4, 0.4),
+    ]
+    sheen_icon = [
+        (2.2, 2.8), (2.6, 10.2), (3.6, 16.5), (5.4, 15.0),
+        (6.8, 11.4), (11.6, 10.6), (7.4, 6.2),
+    ]
+
+    # Scale & visually center the curved cursor inside the rounded black square
+    scale = size * 0.0295
+    cx_raw, cy_raw = 9.2, 11.1
+    ox = half - cx_raw * scale + size * 0.015
+    oy = half - cy_raw * scale + size * 0.01
+
+    shadow_off_x = size * 0.022
+    shadow_off_y = size * 0.030
+
+    steps = 8 if size >= 128 else 5
+    body_poly = _smooth_closed_polygon([(ox + px * scale, oy + py * scale) for px, py in raw_icon], steps)
+    shadow_poly = _smooth_closed_polygon(
+        [(ox + shadow_off_x + px * scale, oy + shadow_off_y + py * scale) for px, py in raw_icon], steps
+    )
+    sheen_poly = _smooth_closed_polygon([(ox + px * scale, oy + py * scale) for px, py in sheen_icon], steps)
+
+    shadow_blur = max(1.5, size * 0.022)
+    body_bbox = _poly_bbox(body_poly, pad=2.0)
+    shadow_bbox = _poly_bbox(shadow_poly, pad=shadow_blur + 2.0)
+    sheen_bbox = _poly_bbox(sheen_poly, pad=2.0)
+
+    # Precompute constants outside pixel loop
+    box_inner = box_half - radius
+    inv_size = 1.0 / float(size)
+    hypot = math.hypot
 
     rows: list[bytes] = []
     for py in range(size):
         y = py + 0.5
         row = bytearray(size * 4)
-        dy_box = abs(y - half) - (box_half - radius)
+        dy_box = abs(y - half) - box_inner
+        dy_pos = dy_box if dy_box > 0.0 else 0.0
+        grad = 1.0 - (py * inv_size)
+        base_r = 11.0 + 5.0 * grad
+        base_g = 15.0 + 6.0 * grad
+        base_b = 21.0 + 8.0 * grad
+
+        in_shadow_y = shadow_bbox[1] <= y <= shadow_bbox[3]
+        in_body_y = body_bbox[1] <= y <= body_bbox[3]
+        in_sheen_y = sheen_bbox[1] <= y <= sheen_bbox[3]
+
         for px in range(size):
             x = px + 0.5
-            dx_box = abs(x - half) - (box_half - radius)
-            # Signed distance to rounded square (<= 0 is inside)
-            sdf_box = math.hypot(max(dx_box, 0.0), max(dy_box, 0.0)) + min(max(dx_box, dy_box), 0.0) - radius
+            dx_box = abs(x - half) - box_inner
+            if dx_box > 0.0 and dy_pos > 0.0:
+                sdf_box = hypot(dx_box, dy_pos) - radius
+            else:
+                sdf_box = (dx_box if dx_box > dy_box else dy_box) - radius
             if sdf_box > 1.2:
-                continue  # Fully transparent outside rounded square
+                continue
 
-            # Smooth anti-aliased alpha for rounded square edge
-            alpha_box = max(0.0, min(1.0, 0.5 - sdf_box))
+            alpha_box = 0.5 - sdf_box
+            if alpha_box <= 0.0:
+                continue
+            if alpha_box > 1.0:
+                alpha_box = 1.0
 
-            # Base rich black background with subtle vertical depth + sleek border rim
-            grad = py / float(size)
-            bg_r = 10.0 + 6.0 * (1.0 - grad)
-            bg_g = 12.0 + 7.0 * (1.0 - grad)
-            bg_b = 16.0 + 10.0 * (1.0 - grad)
-
-            # Subtle inner rim highlight on rounded square
+            # Sleek dark rounded square matching Vector dock (#0D1117 + subtle #21262D rim)
             if -rim_w <= sdf_box <= 0.5:
-                bg_r, bg_g, bg_b = 34.0, 44.0, 58.0
+                r, g, b = 33.0, 38.0, 45.0
+            else:
+                r, g, b = base_r, base_g, base_b
 
-            # Cursor SDF (negative inside, positive outside)
-            edge_d = _dist_to_poly_edge(x, y, poly)
-            inside_cursor = _point_in_poly(x, y, poly)
-            sdf_cur = -edge_d if inside_cursor else edge_d
+            # 1. Soft dark drop shadow (#020617)
+            if in_shadow_y and shadow_bbox[0] <= x <= shadow_bbox[2]:
+                sdf_sh = _poly_sdf(x, y, shadow_poly, shadow_bbox)
+                if sdf_sh < shadow_blur:
+                    sh_cov = max(0.0, min(1.0, (shadow_blur - sdf_sh) / (shadow_blur * 1.35))) * 0.72
+                    inv_s = 1.0 - sh_cov
+                    r = r * inv_s + 2.0 * sh_cov
+                    g = g * inv_s + 6.0 * sh_cov
+                    b = b * inv_s + 23.0 * sh_cov
 
-            r, g, b = bg_r, bg_g, bg_b
+            # 2. Vector curved borderless cursor body (#38BDF8)
+            if in_body_y and body_bbox[0] <= x <= body_bbox[2]:
+                sdf_b = _poly_sdf(x, y, body_poly, body_bbox)
+                if sdf_b < 1.0:
+                    cov = 0.5 - sdf_b
+                    if cov > 0.0:
+                        if cov > 1.0:
+                            cov = 1.0
+                        inv_c = 1.0 - cov
+                        r = r * inv_c + 56.0 * cov
+                        g = g * inv_c + 189.0 * cov
+                        b = b * inv_c + 248.0 * cov
 
-            # Subtle Vector cyan glow/outline around cursor
-            if sdf_cur < stroke_w + 1.0:
-                outline_cov = max(0.0, min(1.0, (stroke_w + 0.5 - sdf_cur)))
-                # Cyan-blue accent outline (#38BDF8)
-                r = r * (1.0 - outline_cov) + 56.0 * outline_cov
-                g = g * (1.0 - outline_cov) + 189.0 * outline_cov
-                b = b * (1.0 - outline_cov) + 248.0 * outline_cov
-
-            # Crisp white interior fill (#F8FAFC)
-            if sdf_cur < 1.0:
-                fill_cov = max(0.0, min(1.0, 0.5 - sdf_cur))
-                r = r * (1.0 - fill_cov) + 248.0 * fill_cov
-                g = g * (1.0 - fill_cov) + 250.0 * fill_cov
-                b = b * (1.0 - fill_cov) + 252.0 * fill_cov
+                        # 3. Inner curved highlight sheen (#BAE6FD)
+                        if in_sheen_y and sheen_bbox[0] <= x <= sheen_bbox[2]:
+                            sdf_sn = _poly_sdf(x, y, sheen_poly, sheen_bbox)
+                            if sdf_sn < 1.0:
+                                scov = 0.5 - sdf_sn
+                                if scov > 0.0:
+                                    if scov > 1.0:
+                                        scov = 1.0
+                                    # Soft blend so sheen matches the widget's crisp glossy highlight
+                                    scov *= cov
+                                    inv_sc = 1.0 - scov
+                                    r = r * inv_sc + 186.0 * scov
+                                    g = g * inv_sc + 230.0 * scov
+                                    b = b * inv_sc + 253.0 * scov
 
             idx = px * 4
-            row[idx] = max(0, min(255, int(round(r))))
-            row[idx + 1] = max(0, min(255, int(round(g))))
-            row[idx + 2] = max(0, min(255, int(round(b))))
-            row[idx + 3] = max(0, min(255, int(round(alpha_box * 255.0))))
+            row[idx] = int(r + 0.5)
+            row[idx + 1] = int(g + 0.5)
+            row[idx + 2] = int(b + 0.5)
+            row[idx + 3] = int(alpha_box * 255.0 + 0.5)
         rows.append(bytes(row))
 
     return _build_png(size, size, rows)
