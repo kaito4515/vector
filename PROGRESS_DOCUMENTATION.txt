@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.10.3 | Updated: 2026-12-04
+                   Current Version: v0.11.0 | Updated: 2026-12-04
 ================================================================================
 
 1. OVERVIEW
@@ -367,10 +367,24 @@ overlay, and local Ollama LLM integration.
     calmer glide durations (520-880ms) and pauses (0.45-0.95s) instead of
     wandering across the entire screen.
 
+[v0.11.0 — 2026-12-04] Built-in Chromium Browser & Internet Speed Test
+  Added:
+  - Built-in Vector Browser (browser_app.py): launches a dedicated Chromium
+    window (auto-detecting Chrome, Edge, Brave, or Chromium) with an isolated
+    profile (.vector_browser_profile/) and custom dark Vector Start Page via
+    /browser [url|query], "open built-in browser", or Settings -> Built-in Tools.
+  - Built-in zero-dependency Internet Speed Test (speedtest_util.py): measures
+    Ping, Jitter, Download Mbps (4 parallel streams), and Upload Mbps via
+    Cloudflare CDN with fallback mirrors, live progress, instant Stop cancel
+    support, and toast notification summary via /speedtest, "test my internet
+    speed", or Settings -> Built-in Tools.
+  - Added test_browser_speedtest.py and added .vector_browser_profile/ to
+    .gitignore.
+
 
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 22/22 unit tests passing (test_web_scraper.py, test_nlp_research.py,
-  test_llm_client.py, test_updater.py).
+- 26/26 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+  test_llm_client.py, test_updater.py, test_browser_speedtest.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================

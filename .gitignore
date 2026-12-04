@@ -11,3 +11,4 @@ clipboard_history.json
 notes.json
 reminders.json
 .vector_version
+.vector_browser_profile/

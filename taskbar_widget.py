@@ -1367,6 +1367,8 @@ class TaskbarWidget:
         # 3. COMPACT SLASH COMMAND POPUP (shows top 7 key commands with usage skeletons, filters live)
         self._slash_commands: List[Tuple[str, bool, str]] = [
             ("/clear", False, "Clear chat & reset context"),
+            ("/browser", True, "[url | query]  (Chromium browser)"),
+            ("/speedtest", False, "Run internet speed test"),
             ("/search", True, "<query>  (live web search)"),
             ("/record", True, "[secs]  (record screen)"),
             ("/record playback", True, "[secs|on|off]  (replay clip)"),
@@ -2103,6 +2105,51 @@ class TaskbarWidget:
             )
             e_w.pack(fill="x", ipady=5, pady=(0, 6))
             self._bind_settings_scroll(e_w)
+
+        # --- Section 3.4: Built-in Tools (Chromium Browser & Speed Test) ---
+        self._section_label(inner, "BUILT-IN TOOLS")
+
+        tools_card = tk.Frame(inner, bg=BG_CARD, padx=12, pady=10)
+        tools_card.pack(fill="x", pady=(0, 12))
+        self._bind_settings_scroll(tools_card)
+
+        tools_row = tk.Frame(tools_card, bg=BG_CARD)
+        tools_row.pack(fill="x")
+        tools_row.columnconfigure(0, weight=1)
+        tools_row.columnconfigure(1, weight=1)
+        self._bind_settings_scroll(tools_row)
+
+        self._browser_tool_btn = tk.Label(
+            tools_row,
+            text="Vector Browser",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=6,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._browser_tool_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self._browser_tool_btn.bind("<Button-1>", lambda _e: self._launch_builtin_browser())
+        self._bind_settings_scroll(self._browser_tool_btn)
+
+        self._speedtest_tool_btn = tk.Label(
+            tools_row,
+            text="Run Speed Test",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=6,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._speedtest_tool_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self._speedtest_tool_btn.bind("<Button-1>", lambda _e: self._run_builtin_speedtest())
+        self._bind_settings_scroll(self._speedtest_tool_btn)
 
         # --- Section 3.5: Startup & Desktop Shortcut ---
         self._section_label(inner, "STARTUP & DESKTOP SHORTCUT")
@@ -3121,6 +3168,14 @@ class TaskbarWidget:
                     pass
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _launch_builtin_browser(self) -> None:
+        self._switch_view("chat")
+        self.on_submit("/browser", None)
+
+    def _run_builtin_speedtest(self) -> None:
+        self._switch_view("chat")
+        self.on_submit("/speedtest", None)
 
     def _create_desktop_shortcut_clicked(self) -> None:
         """Create a 'Vector' Desktop shortcut with the rounded black cursor icon."""

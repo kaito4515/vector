@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.10.3`)
+# Vector — Local Desktop AI Agent (`v0.11.0`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -232,15 +232,15 @@ Works for **both** Git clones and ZIP downloads — no manual file copying neede
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.11.0` — Built-in Chromium Browser & Internet Speed Test
+* **Added**: Built-in **Vector Browser** powered by Chromium (`browser_app.py`, `/browser [url|query]`, or **Settings → Built-in Tools → Vector Browser**) with an isolated Vector profile and custom dark Vector Start Page — zero extra downloads.
+* **Added**: Built-in **Internet Speed Test** (`speedtest_util.py`, `/speedtest`, `"test my internet speed"`, or **Settings → Built-in Tools → Run Speed Test**) measuring Ping, Jitter, Download Mbps, and Upload Mbps via Cloudflare with live progress and toast summary.
+
 ### `v0.10.3` — Calm Thinking Cursor Near Widget
 * **Improved**: Constrained ghost cursor thinking motion (`_start_thinking_wander` in `task_runner.py`) to a calm, compact zone near the bottom-right widget with gentler pacing instead of roaming across the entire screen.
 
 ### `v0.10.2` — Bottom-Right Startup Positioning Fix
 * **Fixed**: Widget dock sometimes spawning away from the bottom-right corner on launch / Windows startup. Withdrew the root window before initial placement, guarded against uninitialized taskbar rects at boot, verified actual window coordinates (`winfo_x`/`winfo_y`) in `_sync_to_taskbar()`, and added post-boot re-anchoring.
-
-### `v0.10.1` — Widget-Matched Icon & Performance Optimizations
-* **Improved**: Redesigned `vector.ico` to match Vector's exact curved borderless widget cursor (`#38BDF8` body, `#BAE6FD` inner sheen, soft drop shadow) on a sleek rounded dark-black square (`#0D1117`).
-* **Optimized**: Reduced idle CPU wakeups by ~85% via adaptive taskbar polling (`taskbar_widget.py`), cached COM vtable callables (`mp4_encoder.py`) and GDI+ JPEG encoder params (`win32_utils.py`), and sped up stereo float32→int16 audio conversion with zero-alloc silence padding (`audio_capture.py`).
 
 ---
 

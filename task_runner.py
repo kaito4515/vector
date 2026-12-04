@@ -412,6 +412,46 @@ class TaskRunner:
                 self.on_quit()
             return
 
+        if act == "open_vector_browser":
+            import browser_app
+
+            target = str(p.get("target") or "").strip()
+            app_mode = bool(p.get("app_mode", False))
+            bx, by = self._pick_random_web_point(sw, sh)
+            self.cursor.move_to(bx, by, label="Vector Browser")
+            ok, msg = browser_app.open_vector_browser(target=target, app_mode=app_mode)
+            self.on_log(msg, "agent" if ok else "err")
+            return
+
+        if act == "speedtest":
+            import speedtest_util
+
+            wander = self._start_thinking_wander("Speed Test...")
+            try:
+                res = speedtest_util.run_speedtest(
+                    on_progress=lambda m: self.on_log(m, "muted"),
+                    cancel_event=self._cancel_event,
+                )
+            finally:
+                wander.set()
+
+            if res.get("cancelled"):
+                return
+            report = speedtest_util.format_speedtest_report(res)
+            self.brain.remember_turn("assistant", report)
+            self.cursor.set_label("Done")
+            self.on_log(report, "agent")
+            down_mbps = res.get("download_mbps", 0.0)
+            up_mbps = res.get("upload_mbps")
+            ping_ms = res.get("ping_ms", 0.0)
+            summary = (
+                f"Ping {ping_ms:.0f} ms • Down {down_mbps:.1f} Mbps • Up {up_mbps:.1f} Mbps"
+                if up_mbps is not None
+                else f"Ping {ping_ms:.0f} ms • Down {down_mbps:.1f} Mbps"
+            )
+            self.on_notify("Speed Test Complete", summary)
+            return
+
         if act == "resource_usage":
             stats = win32_utils.get_own_resource_usage()
             msg = (

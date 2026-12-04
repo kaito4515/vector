@@ -611,10 +611,19 @@ class LocalAgentBrain:
         if cmd in ("/update", "/upgrade"):
             return [ActionStep("update_vector", {}, "Updating Vector")], "slash-command"
 
+        if cmd in ("/browser", "/browse", "/chromium"):
+            desc = f"Opening Vector Browser: {arg[:32]}" if arg else "Opening Vector Browser"
+            return [ActionStep("open_vector_browser", {"target": arg}, desc)], "slash-command"
+
+        if cmd in ("/speedtest", "/speed"):
+            return [ActionStep("speedtest", {}, "Running internet speed test")], "slash-command"
+
         if cmd in ("/help", "/commands", "/?"):
             help_msg = (
                 "Slash Commands:\n"
                 "• /clear — Clear chat & reset context\n"
+                "• /browser [url|query] — Open Vector's built-in Chromium browser\n"
+                "• /speedtest — Run built-in internet speed test (ping, down, up)\n"
                 "• /update — Check & install the latest Vector update\n"
                 "• /exit (or /quit) — Close Vector\n"
                 "• /search <query> — Live Ollama web search & scrape\n"
@@ -1223,6 +1232,24 @@ class LocalAgentBrain:
             else:
                 desc = "Recording screen"
             return [ActionStep("record_screen", params, desc)]
+
+        # Built-in internet speed test
+        if re.search(
+            r"\b(?:speed\s*test|internet\s+speed|wi-?fi\s+speed|network\s+speed|download\s+speed|upload\s+speed|test\s+(?:my\s+)?(?:internet|connection|wifi|wi-fi|ping))\b",
+            low,
+        ):
+            return [ActionStep("speedtest", {}, "Running internet speed test")]
+
+        # Built-in Chromium browser
+        m_vbr = re.match(
+            r"^(?:(?:open|launch|start|run)\s+(?:the\s+|my\s+)?(?:built-?in|vector|chromium)\s+browser(?:\s+(?:to|at|for)\s+(.+))?|(?:vector\s+browser|built-?in\s+browser)(?:\s+(.+))?|browse\s+(.+))$",
+            clause,
+            re.IGNORECASE,
+        )
+        if m_vbr:
+            tgt = (m_vbr.group(1) or m_vbr.group(2) or m_vbr.group(3) or "").strip()
+            desc = f"Opening Vector Browser: {tgt[:32]}" if tgt else "Opening Vector Browser"
+            return [ActionStep("open_vector_browser", {"target": tgt}, desc)]
 
         # Resource / performance check
         if re.search(r"\b(ram|cpu|gpu|memory|resource|resources|performance)\b", low):
