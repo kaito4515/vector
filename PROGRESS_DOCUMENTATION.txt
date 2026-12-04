@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.11.0 | Updated: 2026-12-04
+                   Current Version: v0.12.0 | Updated: 2026-12-04
 ================================================================================
 
 1. OVERVIEW
@@ -381,10 +381,22 @@ overlay, and local Ollama LLM integration.
   - Added test_browser_speedtest.py and added .vector_browser_profile/ to
     .gitignore.
 
+[v0.12.0 — 2026-12-04] Embedded Chromium Browser Tab Inside Popup
+  Added:
+  - Native embedded Chromium widget (EmbeddedChromiumView in browser_app.py)
+    using Windows built-in Microsoft Edge WebView2 COM runtime
+    (EmbeddedBrowserWebView.dll via pure Python ctypes — zero pip installs).
+  - Added dedicated Browser (globe icon / "Web") tab inside Vector's popup top
+    header bar with Back, Forward, Reload, Home, URL/search bar, live URL sync,
+    Dark/Light theme syncing, lazy startup, and Pop-Out button.
+  - Wired /browser [url|query] and "open built-in browser" in TaskRunner/main.py
+    to open directly inside the popup Browser tab, with clean WebView2 disposal
+    on shutdown.
+
 
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 26/26 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+- 27/27 unit tests passing (test_web_scraper.py, test_nlp_research.py,
   test_llm_client.py, test_updater.py, test_browser_speedtest.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================

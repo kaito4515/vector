@@ -21,6 +21,10 @@ class TestBrowserAndSpeedTest(unittest.TestCase):
         exe, engine = browser_app.find_chromium_binary()
         self.assertTrue(exe and engine in ("Chrome", "Edge", "Brave", "Chromium"))
 
+    def test_find_webview2_dll_on_windows(self) -> None:
+        dll = browser_app.find_webview2_dll()
+        self.assertTrue(dll and dll.lower().endswith("embeddedbrowserwebview.dll"))
+
     def test_brain_routes_browser_and_speedtest(self) -> None:
         cfg = AgentConfig(ai_mode="python", use_local_llm=False)
         brain = LocalAgentBrain(cfg)

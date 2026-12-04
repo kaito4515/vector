@@ -6,11 +6,16 @@ launches a dedicated, cleanly isolated Vector Browser window with a dark Vector 
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
+import glob
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
-from typing import Optional, Tuple
+import tkinter as tk
+from typing import Callable, Optional, Tuple
 import urllib.parse
 
 APP_DIR = Path(__file__).resolve().parent
@@ -113,12 +118,15 @@ _START_PAGE_HTML = """<!DOCTYPE html>
   }
   button:hover { opacity: 0.92; }
   .links {
-    margin-top: 26px;
+    margin-top: 20px;
     display: grid;
-    grid-template-columns: repeat(4, minmax(110px, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(2, minmax(110px, 1fr));
+    gap: 10px;
     width: 100%;
-    max-width: 600px;
+    max-width: 560px;
+  }
+  @media (min-width: 500px) {
+    .links { grid-template-columns: repeat(4, minmax(110px, 1fr)); }
   }
   .tile {
     text-decoration: none;
@@ -267,3 +275,547 @@ def open_vector_browser(target: str = "", app_mode: bool = False) -> Tuple[bool,
         return True, f"Opened Vector Browser ({engine} Chromium) → {display}"
     except Exception as exc:
         return False, f"Failed to launch Vector Browser: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Native Embedded Chromium (Microsoft Edge WebView2) inside a Tkinter Frame
+# ---------------------------------------------------------------------------
+
+_QI_FN = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+_AR_FN = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+_INV_FN = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p)
+
+
+class _COMHandlerVtbl(ctypes.Structure):
+    _fields_ = [
+        ("QueryInterface", _QI_FN),
+        ("AddRef", _AR_FN),
+        ("Release", _AR_FN),
+        ("Invoke", _INV_FN),
+    ]
+
+
+class _COMHandler(ctypes.Structure):
+    _fields_ = [("lpVtbl", ctypes.POINTER(_COMHandlerVtbl))]
+
+
+def _make_com_handler(callback: Callable[[int, int], None]) -> Tuple[_COMHandler, _COMHandlerVtbl, list]:
+    def _qi(this, _riid, ppv):
+        ppv[0] = this
+        return 0
+
+    def _addref(_this):
+        return 1
+
+    def _release(_this):
+        return 1
+
+    def _invoke(_this, hr, obj_ptr):
+        try:
+            callback(int(hr), int(obj_ptr or 0))
+        except Exception:
+            pass
+        return 0
+
+    f_qi = _QI_FN(_qi)
+    f_ar = _AR_FN(_addref)
+    f_rl = _AR_FN(_release)
+    f_in = _INV_FN(_invoke)
+    vtbl = _COMHandlerVtbl(f_qi, f_ar, f_rl, f_in)
+    handler = _COMHandler(ctypes.pointer(vtbl))
+    return handler, vtbl, [f_qi, f_ar, f_rl, f_in]
+
+
+def find_webview2_dll() -> Optional[str]:
+    """Locate Microsoft Edge WebView2's built-in Chromium runtime DLL on Windows."""
+    arch = "x64" if struct.calcsize("P") == 8 else "x86"
+    roots = [
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+        os.environ.get("LOCALAPPDATA", ""),
+    ]
+    matches: list[str] = []
+    for base in roots:
+        if not base:
+            continue
+        pattern = os.path.join(base, "Microsoft", "EdgeWebView", "Application", "*", "EBWebView", arch, "EmbeddedBrowserWebView.dll")
+        matches.extend(glob.glob(pattern))
+    if not matches:
+        return None
+    matches.sort()
+    return matches[-1]
+
+
+class EmbeddedChromiumView(tk.Frame):
+    """Real Chromium browser embedded directly inside Vector's popup tab via Windows WebView2."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        bg_panel: str = "#0D1117",
+        bg_card: str = "#161B22",
+        border: str = "#21262D",
+        text_main: str = "#F0F6FC",
+        text_muted: str = "#7D8590",
+        accent: str = "#38BDF8",
+    ) -> None:
+        super().__init__(parent, bg=bg_panel)
+        self._bg_panel = bg_panel
+        self._bg_card = bg_card
+        self._border = border
+        self._text_main = text_main
+        self._text_muted = text_muted
+        self._accent = accent
+
+        self._dll = None
+        self._env_ptr: int = 0
+        self._ctrl_ptr: int = 0
+        self._wv_ptr: int = 0
+        self._started: bool = False
+        self._ready: bool = False
+        self._visible: bool = False
+        self._pending_url: Optional[str] = None
+        self._current_url: str = ""
+        self._keepalive: list = []
+        self._url_poll_job: Optional[str] = None
+        self._pending_env: Optional[Tuple[int, int]] = None
+        self._pending_ctrl: Optional[Tuple[int, int]] = None
+        self._pump_job: Optional[str] = None
+
+        # 1. Compact Chromium Navigation Toolbar
+        self._toolbar = tk.Frame(self, bg=bg_panel, padx=8, pady=6)
+        self._toolbar.pack(side="top", fill="x")
+
+        self._nav_btns: list[tk.Label] = []
+
+        def _make_nav_btn(symbol: str, cmd: Callable[[], None], padx=(0, 3)) -> tk.Label:
+            b = tk.Label(
+                self._toolbar,
+                text=symbol,
+                fg=text_main,
+                bg=bg_card,
+                font=("Segoe UI", 9, "bold"),
+                width=2,
+                pady=3,
+                cursor="hand2",
+            )
+            b.pack(side="left", padx=padx)
+            b.bind("<Button-1>", lambda _e: cmd())
+            self._nav_btns.append(b)
+            return b
+
+        _make_nav_btn("←", self.go_back)
+        _make_nav_btn("→", self.go_forward)
+        _make_nav_btn("↻", self.reload)
+        _make_nav_btn("⌂", self.go_home, padx=(0, 5))
+
+        self._url_var = tk.StringVar(value="")
+        self._url_entry = tk.Entry(
+            self._toolbar,
+            textvariable=self._url_var,
+            bg=bg_card,
+            fg=text_main,
+            insertbackground=accent,
+            insertofftime=0,
+            relief="flat",
+            font=("Segoe UI", 8),
+            highlightthickness=1,
+            highlightbackground=border,
+            highlightcolor=accent,
+        )
+        self._url_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 4))
+        self._url_entry.bind("<Return>", self._on_url_submit)
+
+        self._popout_btn = tk.Label(
+            self._toolbar,
+            text="↗",
+            fg=text_main,
+            bg=bg_card,
+            font=("Segoe UI", 9, "bold"),
+            width=2,
+            pady=3,
+            cursor="hand2",
+        )
+        self._popout_btn.pack(side="right")
+        self._popout_btn.bind("<Button-1>", lambda _e: self.pop_out())
+        self._nav_btns.append(self._popout_btn)
+
+        # 2. Divider
+        self._divider = tk.Frame(self, bg=border, height=1)
+        self._divider.pack(side="top", fill="x")
+
+        # 3. Native Chromium Host Container (its HWND hosts ICoreWebView2Controller)
+        self._host = tk.Frame(self, bg=bg_panel)
+        self._host.pack(side="top", fill="both", expand=True)
+        self._host.bind("<Configure>", self._on_host_configure)
+
+        self._status_lbl = tk.Label(
+            self._host,
+            text="Starting built-in Chromium...",
+            fg=text_muted,
+            bg=bg_panel,
+            font=("Segoe UI", 9),
+            justify="center",
+            wraplength=280,
+        )
+        self._status_lbl.place(relx=0.5, rely=0.45, anchor="center")
+
+    def apply_theme(
+        self,
+        bg_panel: str,
+        bg_card: str,
+        border: str,
+        text_main: str,
+        text_muted: str,
+        accent: str,
+    ) -> None:
+        self._bg_panel = bg_panel
+        self._bg_card = bg_card
+        self._border = border
+        self._text_main = text_main
+        self._text_muted = text_muted
+        self._accent = accent
+        try:
+            self.configure(bg=bg_panel)
+            self._toolbar.configure(bg=bg_panel)
+            self._divider.configure(bg=border)
+            self._host.configure(bg=bg_panel)
+            self._status_lbl.configure(bg=bg_panel, fg=text_muted)
+            self._url_entry.configure(
+                bg=bg_card,
+                fg=text_main,
+                insertbackground=accent,
+                highlightbackground=border,
+                highlightcolor=accent,
+            )
+            for b in self._nav_btns:
+                b.configure(bg=bg_card, fg=text_main)
+        except Exception:
+            pass
+
+    def ensure_started(self, initial_target: Optional[str] = None) -> None:
+        """Lazily initialize the embedded Chromium WebView2 controller on first use."""
+        if initial_target is not None:
+            self._pending_url = normalize_browser_target(initial_target)
+        elif self._pending_url is None and not self._ready:
+            self._pending_url = normalize_browser_target("")
+
+        if self._started:
+            if self._ready and initial_target is not None:
+                self._navigate_now(self._pending_url or normalize_browser_target(""))
+            return
+
+        self._started = True
+        dll_path = find_webview2_dll()
+        if not dll_path:
+            self._show_fallback("Microsoft Edge WebView2 Runtime not found.\nClick ↗ above to open external Chromium.")
+            return
+
+        try:
+            ctypes.windll.ole32.OleInitialize(None)
+        except Exception:
+            pass
+
+        try:
+            self._dll = ctypes.WinDLL(dll_path)
+            create_env = self._dll.CreateWebViewEnvironmentWithOptionsInternal
+            create_env.argtypes = [ctypes.c_bool, ctypes.c_int, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p]
+            create_env.restype = ctypes.c_long
+        except Exception as exc:
+            self._show_fallback(f"Could not load Chromium WebView2: {exc}\nClick ↗ to open external Chromium.")
+            return
+
+        PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        self._host.update_idletasks()
+
+        h_ctrl, v_ctrl, refs_ctrl = _make_com_handler(self._on_controller_created)
+        h_env, v_env, refs_env = _make_com_handler(self._on_env_created)
+        self._h_ctrl = h_ctrl
+        self._keepalive.extend([h_ctrl, v_ctrl, h_env, v_env] + refs_ctrl + refs_env)
+
+        hr = create_env(True, 0, str(PROFILE_DIR), None, ctypes.byref(h_env))
+        if hr < 0:
+            self._show_fallback(f"Chromium startup failed (0x{hr & 0xFFFFFFFF:08X}).\nClick ↗ to open external Chromium.")
+            return
+        self._start_com_pump()
+
+    def _start_com_pump(self) -> None:
+        if self._pump_job is not None:
+            return
+
+        def _pump() -> None:
+            self._pump_job = None
+            if self._pending_env is not None:
+                hr, env_ptr = self._pending_env
+                self._pending_env = None
+                self._handle_env_ready(hr, env_ptr)
+            if self._pending_ctrl is not None:
+                hr, ctrl_ptr = self._pending_ctrl
+                self._pending_ctrl = None
+                self._handle_controller_ready(hr, ctrl_ptr)
+            if self._started and not self._ready:
+                try:
+                    self._pump_job = self.after(30, _pump)
+                except Exception:
+                    pass
+
+        try:
+            self._pump_job = self.after(30, _pump)
+        except Exception:
+            pass
+
+    def _show_fallback(self, msg: str) -> None:
+        try:
+            self._status_lbl.configure(text=msg)
+            self._status_lbl.place(relx=0.5, rely=0.45, anchor="center")
+        except Exception:
+            pass
+
+    def _on_env_created(self, hr: int, env_ptr: int) -> None:
+        # Pure Python only (no Tcl/Tk calls inside COM DispatchMessage callback!)
+        if hr >= 0 and env_ptr:
+            try:
+                vt_arr = ctypes.cast(
+                    ctypes.cast(env_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt_arr[1])(env_ptr)
+            except Exception:
+                pass
+        self._pending_env = (hr, env_ptr)
+
+    def _handle_env_ready(self, hr: int, env_ptr: int) -> None:
+        if hr < 0 or not env_ptr:
+            self._show_fallback(f"Chromium environment error (0x{hr & 0xFFFFFFFF:08X}).")
+            return
+        self._env_ptr = env_ptr
+        try:
+            vt_arr = ctypes.cast(
+                ctypes.cast(env_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            hwnd = int(self._host.winfo_id())
+            create_ctrl = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND, ctypes.c_void_p)(vt_arr[3])
+            hr2 = create_ctrl(env_ptr, hwnd, ctypes.byref(self._h_ctrl))
+            if hr2 < 0:
+                self._show_fallback(f"Chromium controller error (0x{hr2 & 0xFFFFFFFF:08X}).")
+        except Exception as exc:
+            self._show_fallback(f"Chromium init error: {exc}")
+
+    def _on_controller_created(self, hr: int, ctrl_ptr: int) -> None:
+        # Pure Python only (no Tcl/Tk calls inside COM DispatchMessage callback!)
+        if hr >= 0 and ctrl_ptr:
+            try:
+                vt_arr = ctypes.cast(
+                    ctypes.cast(ctrl_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt_arr[1])(ctrl_ptr)
+            except Exception:
+                pass
+        self._pending_ctrl = (hr, ctrl_ptr)
+
+    def _handle_controller_ready(self, hr: int, ctrl_ptr: int) -> None:
+        if hr < 0 or not ctrl_ptr:
+            self._show_fallback(f"Chromium attach error (0x{hr & 0xFFFFFFFF:08X}).")
+            return
+        self._ctrl_ptr = ctrl_ptr
+        try:
+            vt_arr = ctypes.cast(
+                ctypes.cast(ctrl_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                ctypes.POINTER(ctypes.c_void_p),
+            )
+            wv = ctypes.c_void_p()
+            hr2 = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))(vt_arr[25])(
+                ctrl_ptr, ctypes.byref(wv)
+            )
+            if hr2 < 0 or not wv.value:
+                self._show_fallback("Failed to obtain Chromium view.")
+                return
+            self._wv_ptr = int(wv.value)
+            self._ready = True
+            try:
+                self._status_lbl.place_forget()
+            except Exception:
+                pass
+            self.sync_bounds()
+            self.set_visible(self._visible)
+            target = self._pending_url or normalize_browser_target("")
+            self._navigate_now(target)
+            self._schedule_url_poll()
+        except Exception as exc:
+            self._show_fallback(f"Chromium error: {exc}")
+
+    def _ctrl_vtbl(self):
+        return ctypes.cast(
+            ctypes.cast(self._ctrl_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+
+    def _wv_vtbl(self):
+        return ctypes.cast(
+            ctypes.cast(self._wv_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+
+    def _on_host_configure(self, _event: tk.Event) -> None:
+        self.sync_bounds()
+
+    def sync_bounds(self) -> None:
+        if not self._ready or not self._ctrl_ptr:
+            return
+        try:
+            w = max(1, int(self._host.winfo_width()))
+            h = max(1, int(self._host.winfo_height()))
+            vt = self._ctrl_vtbl()
+            put_bounds = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.RECT)(vt[6])
+            put_bounds(self._ctrl_ptr, wintypes.RECT(0, 0, w, h))
+        except Exception:
+            pass
+
+    def set_visible(self, visible: bool) -> None:
+        self._visible = bool(visible)
+        if not self._ready or not self._ctrl_ptr:
+            return
+        try:
+            vt = self._ctrl_vtbl()
+            put_vis = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.BOOL)(vt[4])
+            put_vis(self._ctrl_ptr, bool(visible))
+            if visible:
+                self.sync_bounds()
+        except Exception:
+            pass
+
+    def _navigate_now(self, url: str) -> None:
+        self._current_url = url
+        if not url.startswith("file:///"):
+            self._url_var.set(url)
+        else:
+            self._url_var.set("")
+        if not self._ready or not self._wv_ptr:
+            self._pending_url = url
+            return
+        try:
+            vt = self._wv_vtbl()
+            nav = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.LPCWSTR)(vt[5])
+            nav(self._wv_ptr, url)
+        except Exception:
+            pass
+
+    def navigate(self, raw_target: str = "") -> None:
+        url = normalize_browser_target(raw_target)
+        if not self._started:
+            self.ensure_started(initial_target=raw_target)
+        else:
+            self._navigate_now(url)
+
+    def _on_url_submit(self, _event: tk.Event) -> None:
+        self.navigate(self._url_var.get())
+
+    def go_back(self) -> None:
+        if self._ready and self._wv_ptr:
+            try:
+                ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(self._wv_vtbl()[40])(self._wv_ptr)
+            except Exception:
+                pass
+
+    def go_forward(self) -> None:
+        if self._ready and self._wv_ptr:
+            try:
+                ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(self._wv_vtbl()[41])(self._wv_ptr)
+            except Exception:
+                pass
+
+    def reload(self) -> None:
+        if self._ready and self._wv_ptr:
+            try:
+                ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(self._wv_vtbl()[31])(self._wv_ptr)
+            except Exception:
+                pass
+
+    def go_home(self) -> None:
+        self.navigate("")
+
+    def pop_out(self) -> None:
+        url = self.get_current_url() or self._current_url
+        if url.startswith("file:///"):
+            url = ""
+        open_vector_browser(target=url, app_mode=False)
+
+    def get_current_url(self) -> str:
+        if not self._ready or not self._wv_ptr:
+            return self._current_url
+        try:
+            src = wintypes.LPWSTR()
+            hr = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))(self._wv_vtbl()[4])(
+                self._wv_ptr, ctypes.byref(src)
+            )
+            if hr >= 0 and src.value:
+                val = str(src.value)
+                ctypes.windll.ole32.CoTaskMemFree(src)
+                return val
+        except Exception:
+            pass
+        return self._current_url
+
+    def _schedule_url_poll(self) -> None:
+        if self._url_poll_job is not None:
+            return
+
+        def _poll() -> None:
+            self._url_poll_job = None
+            if not self._ready or not self._wv_ptr:
+                return
+            if self._visible and self.focus_get() != self._url_entry:
+                src = self.get_current_url()
+                if src and src != self._current_url:
+                    self._current_url = src
+                    self._url_var.set("" if src.startswith("file:///") else src)
+            try:
+                self._url_poll_job = self.after(700, _poll)
+            except Exception:
+                pass
+
+        try:
+            self._url_poll_job = self.after(700, _poll)
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        if self._pump_job is not None:
+            try:
+                self.after_cancel(self._pump_job)
+            except Exception:
+                pass
+            self._pump_job = None
+        if self._url_poll_job is not None:
+            try:
+                self.after_cancel(self._url_poll_job)
+            except Exception:
+                pass
+            self._url_poll_job = None
+        if self._ctrl_ptr:
+            try:
+                vt = self._ctrl_vtbl()
+                ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vt[24])(self._ctrl_ptr)  # Close()
+                ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt[2])(self._ctrl_ptr)  # Release()
+            except Exception:
+                pass
+            self._ctrl_ptr = 0
+        if self._wv_ptr:
+            try:
+                ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(self._wv_vtbl()[2])(self._wv_ptr)
+            except Exception:
+                pass
+            self._wv_ptr = 0
+        if self._env_ptr:
+            try:
+                vt_e = ctypes.cast(
+                    ctypes.cast(self._env_ptr, ctypes.POINTER(ctypes.c_void_p))[0],
+                    ctypes.POINTER(ctypes.c_void_p),
+                )
+                ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt_e[2])(self._env_ptr)
+            except Exception:
+                pass
+            self._env_ptr = 0
+        self._ready = False

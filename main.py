@@ -72,6 +72,11 @@ def main() -> None:
     def on_quit_from_runner() -> None:
         root.after(120, on_quit)
 
+    def on_open_browser(target: str) -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.open_browser_tab(target)
+
     runner = TaskRunner(
         brain=brain,
         cursor=cursor,
@@ -83,6 +88,7 @@ def main() -> None:
         on_clear_chat=on_clear_chat,
         on_quit=on_quit_from_runner,
         replay_buffer=replay_buffer,
+        on_open_browser=on_open_browser,
     )
 
     def on_hotkey_triggered() -> None:
@@ -110,6 +116,9 @@ def main() -> None:
             cursor.show("")
 
     def on_quit() -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.close_browser()
         replay_buffer.stop()
         hotkey_listener.stop()
         runner.cancel()

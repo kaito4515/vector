@@ -64,6 +64,7 @@ class TaskRunner:
         on_clear_chat: Callable[[], None],
         on_quit: Callable[[], None] | None = None,
         replay_buffer: win32_utils.ReplayBuffer | None = None,
+        on_open_browser: Callable[[str], None] | None = None,
     ) -> None:
         self.brain = brain
         self.cursor = cursor
@@ -75,6 +76,7 @@ class TaskRunner:
         self.on_clear_chat = on_clear_chat
         self.on_quit = on_quit
         self.replay_buffer = replay_buffer
+        self.on_open_browser = on_open_browser
 
         self._lock = threading.Lock()
         self._task_id: int = 0
@@ -416,6 +418,11 @@ class TaskRunner:
             import browser_app
 
             target = str(p.get("target") or "").strip()
+            if self.on_open_browser is not None:
+                self.on_open_browser(target)
+                display = target or "Vector Start Page"
+                self.on_log(f"Opened Browser tab → {display}", "agent")
+                return
             app_mode = bool(p.get("app_mode", False))
             bx, by = self._pick_random_web_point(sw, sh)
             self.cursor.move_to(bx, by, label="Vector Browser")

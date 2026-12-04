@@ -245,6 +245,12 @@ def draw_vector_icon(
         ids.append(canvas.create_line(x1, y1, x2, y2, fill=color, width=w, capstyle=tk.ROUND))
         ids.append(canvas.create_line(x3, y3, x4, y4, fill=color, width=w, capstyle=tk.ROUND))
 
+    elif name == "globe":
+        r = 5.4 * s
+        ids.append(canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline=color, width=w))
+        ids.append(canvas.create_oval(cx - r * 0.48, cy - r, cx + r * 0.48, cy + r, outline=color, width=max(1.1, w * 0.85)))
+        ids.append(canvas.create_line(cx - r, cy, cx + r, cy, fill=color, width=max(1.1, w * 0.85)))
+
     elif name == "back":
         ids.append(canvas.create_line(*pt(4.5, 0), *pt(-4.5, 0), fill=color, width=w, capstyle=tk.ROUND))
         ids.append(
@@ -1139,6 +1145,14 @@ class TaskbarWidget:
         )
         self._clipboard_btn.pack(side="right", padx=1)
 
+        self._browser_btn = IconButton(
+            header, "globe", lambda: self._switch_view("browser"),
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
+            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=26, height=26, radius=9, icon_size=12.0,
+            text_label="Web", text_width=34, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._browser_btn.pack(side="right", padx=1)
+
         self._chat_btn = IconButton(
             header, "chat", lambda: self._switch_view("chat"),
             bg_parent=BG_HEADER, fill=BG_CARD, hover_fill=BG_CARD_HOVER,
@@ -1165,6 +1179,18 @@ class TaskbarWidget:
         self._settings_view = tk.Frame(self._body, bg=BG_PANEL)
         self._reminders_view = tk.Frame(self._body, bg=BG_PANEL)
         self._clipboard_view = tk.Frame(self._body, bg=BG_PANEL)
+
+        from browser_app import EmbeddedChromiumView
+
+        self._browser_view = EmbeddedChromiumView(
+            self._body,
+            bg_panel=BG_PANEL,
+            bg_card=BG_CARD,
+            border=BORDER_SUBTLE,
+            text_main=TEXT_MAIN,
+            text_muted=TEXT_MUTED,
+            accent=self._accent,
+        )
 
         self._build_chat_view(self._chat_view)
         self._build_settings_view(self._settings_view)
@@ -2943,12 +2969,23 @@ class TaskbarWidget:
             self._settings_btn,
             self._reminders_btn,
             self._clipboard_btn,
+            self._browser_btn,
             self._chat_btn,
             self._clear_chat_btn,
             self._attach_btn,
             self._send_btn,
         ):
             btn.set_text_mode(txt_mode)
+
+        if hasattr(self, "_browser_view"):
+            self._browser_view.apply_theme(
+                bg_panel=BG_PANEL,
+                bg_card=BG_CARD,
+                border=BORDER_SUBTLE,
+                text_main=TEXT_MAIN,
+                text_muted=TEXT_MUTED,
+                accent=accent,
+            )
 
         # Compact header status pill in text mode so all text tabs fit cleanly
         if txt_mode:
@@ -2982,6 +3019,7 @@ class TaskbarWidget:
     def _update_nav_tabs(self) -> None:
         tabs = {
             "chat": self._chat_btn,
+            "browser": self._browser_btn,
             "clipboard": self._clipboard_btn,
             "reminders": self._reminders_btn,
             "settings": self._settings_btn,
@@ -2996,13 +3034,22 @@ class TaskbarWidget:
 
     def _switch_view(self, target: str) -> None:
         self._hide_slash_popup()
-        for v in (self._chat_view, self._settings_view, self._reminders_view, self._clipboard_view):
+        if hasattr(self, "_browser_view") and target != "browser":
+            self._browser_view.set_visible(False)
+        for v in (self._chat_view, self._browser_view, self._settings_view, self._reminders_view, self._clipboard_view):
             v.pack_forget()
 
         self._active_view = target
         self._editing_rem_id = None
 
-        if target == "settings":
+        if target == "browser":
+            self._pinned = True
+            self._browser_view.pack(fill="both", expand=True)
+            self._title_lbl.configure(text="Browser")
+            self.menu.update_idletasks()
+            self._browser_view.set_visible(True)
+            self._browser_view.ensure_started()
+        elif target == "settings":
             self._settings_view.pack(fill="both", expand=True)
             self._settings_canvas.yview_moveto(0.0)
             self._title_lbl.configure(text="Settings")
@@ -3021,6 +3068,26 @@ class TaskbarWidget:
             self._title_lbl.configure(text="Vector")
 
         self._update_nav_tabs()
+
+    def open_browser_tab(self, target: str = "") -> None:
+        """Thread-safe: open Vector popup on the embedded Chromium Browser tab and load target."""
+        def _ui() -> None:
+            self.open_menu(pin=True)
+            self._switch_view("browser")
+            if target:
+                self._browser_view.navigate(target)
+        try:
+            self.root.after(0, _ui)
+        except Exception:
+            pass
+
+    def close_browser(self) -> None:
+        """Cleanly dispose embedded Chromium WebView2 resources on shutdown."""
+        if hasattr(self, "_browser_view"):
+            try:
+                self._browser_view.close()
+            except Exception:
+                pass
 
     def _format_custom_sound_label(self) -> str:
         if self.config.notif_sound == "custom" and self.config.notif_sound_path:
@@ -3170,8 +3237,7 @@ class TaskbarWidget:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _launch_builtin_browser(self) -> None:
-        self._switch_view("chat")
-        self.on_submit("/browser", None)
+        self._switch_view("browser")
 
     def _run_builtin_speedtest(self) -> None:
         self._switch_view("chat")
@@ -3551,6 +3617,8 @@ class TaskbarWidget:
                         pass
                     win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
                     self._scroll_chat_to_bottom()
+                    if self._active_view == "browser" and hasattr(self, "_browser_view"):
+                        self._browser_view.set_visible(True)
 
             _step_in(1)
         if pin and self._active_view == "chat":
@@ -3561,6 +3629,8 @@ class TaskbarWidget:
         if not force and self._pinned:
             return
         self._hide_slash_popup()
+        if hasattr(self, "_browser_view"):
+            self._browser_view.set_visible(False)
         self._pinned = False
         if not self._menu_open or self._menu_closing:
             return
