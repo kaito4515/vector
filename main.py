@@ -22,6 +22,7 @@ def main() -> None:
     store = LocalStore()
 
     root = tk.Tk()
+    root.withdraw()
     root.title("Vector — Local Desktop Agent")
     try:
         from pathlib import Path as _Path

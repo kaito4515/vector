@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.10.1 | Updated: 2026-12-04
+                   Current Version: v0.10.2 | Updated: 2026-12-04
 ================================================================================
 
 1. OVERVIEW
@@ -351,6 +351,14 @@ overlay, and local Ollama LLM integration.
     and Instant Replay.
   - Faster stereo float32->int16 PCM conversion using memoryview/array slices
     and pre-allocated silence buffers in audio_capture.py.
+
+[v0.10.2 — 2026-12-04] Bottom-Right Startup Positioning Fix
+  Fixed:
+  - Fixed widget dock sometimes launching away from the bottom-right corner on
+    startup: withdrew tk.Tk() before initial layout (main.py), ignored
+    uninitialized Shell_TrayWnd rects at boot (win32_utils.py), verified actual
+    window coordinates (winfo_x/winfo_y) in _sync_to_taskbar(), clamped bounds
+    strictly on-screen, and added post-startup re-anchoring (taskbar_widget.py).
 
 
 6. VERIFICATION STATUS

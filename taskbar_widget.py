@@ -928,7 +928,14 @@ class TaskbarWidget:
         self._apply_theme_to_ui()
         if getattr(self.config, "rgb_mode", False):
             self._start_rgb_loop()
+        # Position at bottom-right BEFORE showing so the dock never flashes at a default cascade spot
         self._sync_to_taskbar(force=True)
+        self.dock.deiconify()
+        self.dock.update_idletasks()
+        self._sync_to_taskbar(force=True)
+        # Re-anchor once Explorer/DPI settles on Windows startup
+        self.root.after(180, lambda: self._sync_to_taskbar(force=True))
+        self.root.after(1000, lambda: self._sync_to_taskbar(force=True))
         self._start_taskbar_tracker()
 
     # ------------------------------------------------------------------
@@ -3214,8 +3221,17 @@ class TaskbarWidget:
             dx = sw - self.DOCK_W - margin_x
             dy = sh - self.DOCK_H - margin_y
 
-        pos = (int(dx), int(dy))
-        if not force and pos == self._last_dock_pos:
+        dx = max(8, min(sw - self.DOCK_W - 8, int(dx)))
+        dy = max(8, min(sh - self.DOCK_H - 8, int(dy)))
+        pos = (dx, dy)
+
+        actual_pos: Optional[Tuple[int, int]] = None
+        try:
+            actual_pos = (int(self.dock.winfo_x()), int(self.dock.winfo_y()))
+        except Exception:
+            actual_pos = None
+
+        if not force and pos == self._last_dock_pos and actual_pos == pos:
             return False
 
         self._last_dock_pos = pos

@@ -245,7 +245,10 @@ def get_taskbar_rect() -> Tuple[int, int, int, int]:
     if hwnd:
         rect = RECT()
         if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-            return int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+            l, t, r, b = int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+            # Ignore degenerate/uninitialized rects (e.g. Explorer still starting at Windows boot)
+            if (r - l) > 10 and (b - t) > 10:
+                return l, t, r, b
     _, _, wr, wb = get_work_area()
     return 0, wb, sw, sh
 
