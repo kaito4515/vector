@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.12.0 | Updated: 2026-12-04
+                   Current Version: v0.12.1 | Updated: 2026-12-05
 ================================================================================
 
 1. OVERVIEW
@@ -392,6 +392,15 @@ overlay, and local Ollama LLM integration.
   - Wired /browser [url|query] and "open built-in browser" in TaskRunner/main.py
     to open directly inside the popup Browser tab, with clean WebView2 disposal
     on shutdown.
+
+[v0.12.1 — 2026-12-05] Compact Browser Tab Layout & Zoom Controls
+  Improved:
+  - Auto-widened the popup cleanly to 480px when viewing the Browser tab
+    (restoring 392px on Chat/Clipboard/Reminders/Settings) in taskbar_widget.py.
+  - Applied a compact default WebView2 zoom factor (0.72 via put_ZoomFactor)
+    plus quick "-" and "+" zoom buttons (0.50-1.50) in the Browser toolbar
+    and tightened Vector Start Page CSS (overflow-x: hidden, minmax(0, 1fr))
+    in browser_app.py to eliminate horizontal scrolling.
 
 
 6. VERIFICATION STATUS

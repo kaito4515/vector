@@ -864,6 +864,8 @@ class TaskbarWidget:
     DOCK_W = 128
     DOCK_H = 38
     MENU_W = 392
+    MENU_W_DEFAULT = 392
+    MENU_W_BROWSER = 480
     MENU_H = 510
 
     def __init__(
@@ -3042,6 +3044,12 @@ class TaskbarWidget:
         self._active_view = target
         self._editing_rem_id = None
 
+        # Use a slightly wider viewport on the Browser tab so pages fit cleanly without horizontal scrolling
+        desired_w = self.MENU_W_BROWSER if target == "browser" else self.MENU_W_DEFAULT
+        if self.MENU_W != desired_w:
+            self.MENU_W = desired_w
+            self._sync_to_taskbar(force=True)
+
         if target == "browser":
             self._pinned = True
             self._browser_view.pack(fill="both", expand=True)
@@ -3049,6 +3057,7 @@ class TaskbarWidget:
             self.menu.update_idletasks()
             self._browser_view.set_visible(True)
             self._browser_view.ensure_started()
+            self._browser_view.sync_bounds()
         elif target == "settings":
             self._settings_view.pack(fill="both", expand=True)
             self._settings_canvas.yview_moveto(0.0)

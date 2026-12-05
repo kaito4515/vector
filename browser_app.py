@@ -39,105 +39,116 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     --accent2: #BAE6FD;
   }
   * { box-sizing: border-box; }
-  body {
+  html, body {
     margin: 0;
+    padding: 0;
+    width: 100%;
+    overflow-x: hidden;
+  }
+  body {
     min-height: 100vh;
-    background: radial-gradient(circle at 50% 20%, #111b2b 0%, var(--bg) 65%);
+    background: radial-gradient(circle at 50% 15%, #111b2b 0%, var(--bg) 65%);
     color: var(--text);
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 32px 20px;
+    padding: 18px 14px;
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 14px;
-    margin-bottom: 24px;
+    gap: 10px;
+    margin-bottom: 16px;
   }
   .logo {
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
     background: #0B0F17;
     border: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    flex-shrink: 0;
   }
   h1 {
     margin: 0;
-    font-size: 28px;
+    font-size: 20px;
     font-weight: 700;
     letter-spacing: -0.02em;
   }
   .badge {
-    font-size: 11px;
+    font-size: 10px;
     color: var(--accent);
     background: rgba(56, 189, 248, 0.12);
     border: 1px solid rgba(56, 189, 248, 0.25);
-    padding: 3px 9px;
+    padding: 2px 7px;
     border-radius: 999px;
-    margin-left: 6px;
+    margin-left: 5px;
     vertical-align: middle;
   }
   form {
     width: 100%;
-    max-width: 600px;
+    max-width: 520px;
     display: flex;
-    gap: 10px;
+    gap: 6px;
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 8px 10px 8px 16px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    border-radius: 12px;
+    padding: 6px 8px 6px 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.35);
   }
   form:focus-within {
     border-color: var(--accent);
   }
   input {
     flex: 1;
+    min-width: 0;
     background: transparent;
     border: none;
     outline: none;
     color: var(--text);
-    font-size: 15px;
+    font-size: 13px;
   }
   button {
     background: var(--accent);
     color: #082F49;
     border: none;
-    border-radius: 10px;
-    padding: 9px 18px;
+    border-radius: 8px;
+    padding: 7px 14px;
     font-weight: 700;
-    font-size: 13px;
+    font-size: 12px;
     cursor: pointer;
+    flex-shrink: 0;
   }
   button:hover { opacity: 0.92; }
   .links {
-    margin-top: 20px;
+    margin-top: 16px;
     display: grid;
-    grid-template-columns: repeat(2, minmax(110px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
     width: 100%;
-    max-width: 560px;
+    max-width: 520px;
   }
-  @media (min-width: 500px) {
-    .links { grid-template-columns: repeat(4, minmax(110px, 1fr)); }
+  @media (min-width: 560px) {
+    .links { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   .tile {
     text-decoration: none;
     color: var(--text);
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 14px 12px;
+    border-radius: 10px;
+    padding: 11px 8px;
     text-align: center;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     transition: border-color 0.15s, transform 0.15s;
   }
   .tile:hover {
@@ -145,9 +156,11 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     transform: translateY(-2px);
   }
   .sub {
-    margin-top: 24px;
+    margin-top: 16px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 11px;
+    text-align: center;
+    line-height: 1.4;
   }
 </style>
 </head>
@@ -381,25 +394,26 @@ class EmbeddedChromiumView(tk.Frame):
         self._pending_env: Optional[Tuple[int, int]] = None
         self._pending_ctrl: Optional[Tuple[int, int]] = None
         self._pump_job: Optional[str] = None
+        self._zoom: float = 0.72  # Compact default zoom so websites fit cleanly without horizontal scrolling
 
         # 1. Compact Chromium Navigation Toolbar
-        self._toolbar = tk.Frame(self, bg=bg_panel, padx=8, pady=6)
+        self._toolbar = tk.Frame(self, bg=bg_panel, padx=6, pady=5)
         self._toolbar.pack(side="top", fill="x")
 
         self._nav_btns: list[tk.Label] = []
 
-        def _make_nav_btn(symbol: str, cmd: Callable[[], None], padx=(0, 3)) -> tk.Label:
+        def _make_nav_btn(symbol: str, cmd: Callable[[], None], side: str = "left", padx=(0, 2)) -> tk.Label:
             b = tk.Label(
                 self._toolbar,
                 text=symbol,
                 fg=text_main,
                 bg=bg_card,
-                font=("Segoe UI", 9, "bold"),
+                font=("Segoe UI", 8, "bold"),
                 width=2,
                 pady=3,
                 cursor="hand2",
             )
-            b.pack(side="left", padx=padx)
+            b.pack(side=side, padx=padx)
             b.bind("<Button-1>", lambda _e: cmd())
             self._nav_btns.append(b)
             return b
@@ -407,7 +421,11 @@ class EmbeddedChromiumView(tk.Frame):
         _make_nav_btn("←", self.go_back)
         _make_nav_btn("→", self.go_forward)
         _make_nav_btn("↻", self.reload)
-        _make_nav_btn("⌂", self.go_home, padx=(0, 5))
+        _make_nav_btn("⌂", self.go_home, padx=(0, 4))
+
+        self._popout_btn = _make_nav_btn("↗", self.pop_out, side="right", padx=(2, 0))
+        self._zoom_in_btn = _make_nav_btn("+", self.zoom_in, side="right", padx=(2, 0))
+        self._zoom_out_btn = _make_nav_btn("−", self.zoom_out, side="right", padx=(3, 0))
 
         self._url_var = tk.StringVar(value="")
         self._url_entry = tk.Entry(
@@ -423,22 +441,8 @@ class EmbeddedChromiumView(tk.Frame):
             highlightbackground=border,
             highlightcolor=accent,
         )
-        self._url_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 4))
+        self._url_entry.pack(side="left", fill="x", expand=True, ipady=3, padx=(0, 2))
         self._url_entry.bind("<Return>", self._on_url_submit)
-
-        self._popout_btn = tk.Label(
-            self._toolbar,
-            text="↗",
-            fg=text_main,
-            bg=bg_card,
-            font=("Segoe UI", 9, "bold"),
-            width=2,
-            pady=3,
-            cursor="hand2",
-        )
-        self._popout_btn.pack(side="right")
-        self._popout_btn.bind("<Button-1>", lambda _e: self.pop_out())
-        self._nav_btns.append(self._popout_btn)
 
         # 2. Divider
         self._divider = tk.Frame(self, bg=border, height=1)
@@ -639,6 +643,7 @@ class EmbeddedChromiumView(tk.Frame):
             except Exception:
                 pass
             self.sync_bounds()
+            self.set_zoom(self._zoom)
             self.set_visible(self._visible)
             target = self._pending_url or normalize_browser_target("")
             self._navigate_now(target)
@@ -672,6 +677,23 @@ class EmbeddedChromiumView(tk.Frame):
             put_bounds(self._ctrl_ptr, wintypes.RECT(0, 0, w, h))
         except Exception:
             pass
+
+    def set_zoom(self, factor: float) -> None:
+        self._zoom = max(0.50, min(1.50, round(float(factor), 2)))
+        if not self._ready or not self._ctrl_ptr:
+            return
+        try:
+            vt = self._ctrl_vtbl()
+            put_zoom = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_double)(vt[8])
+            put_zoom(self._ctrl_ptr, self._zoom)
+        except Exception:
+            pass
+
+    def zoom_out(self) -> None:
+        self.set_zoom(self._zoom - 0.10)
+
+    def zoom_in(self) -> None:
+        self.set_zoom(self._zoom + 0.10)
 
     def set_visible(self, visible: bool) -> None:
         self._visible = bool(visible)
