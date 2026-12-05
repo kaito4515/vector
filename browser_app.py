@@ -20,6 +20,7 @@ import urllib.parse
 
 APP_DIR = Path(__file__).resolve().parent
 PROFILE_DIR = APP_DIR / ".vector_browser_profile"
+EXTERNAL_PROFILE_DIR = APP_DIR / ".vector_browser_external"
 START_PAGE_PATH = PROFILE_DIR / "vector_start.html"
 
 _START_PAGE_HTML = """<!DOCTYPE html>
@@ -248,12 +249,18 @@ def _ensure_start_page() -> Path:
 
 
 def normalize_browser_target(raw: str) -> str:
-    """Turn a user-provided URL or search phrase into a valid URL for Vector Browser."""
+    """Turn a user-provided URL or search phrase into a safe URL for Vector Browser."""
     target = (raw or "").strip()
+    start_uri = _ensure_start_page().as_uri()
     if not target:
-        return _ensure_start_page().as_uri()
+        return start_uri
     low = target.lower()
-    if low.startswith(("http://", "https://", "file://")):
+    # Explicitly block script/data/arbitrary local file schemes
+    if low.startswith(("javascript:", "vbscript:", "data:")):
+        return start_uri
+    if low.startswith("file://"):
+        return start_uri if target == start_uri else start_uri
+    if low.startswith(("http://", "https://")):
         return target
     if " " not in target and "." in target and not target.startswith("."):
         return "https://" + target
@@ -261,17 +268,17 @@ def normalize_browser_target(raw: str) -> str:
 
 
 def open_vector_browser(target: str = "", app_mode: bool = False) -> Tuple[bool, str]:
-    """Launch Vector's built-in Chromium browser window (isolated profile + dark Start Page)."""
+    """Launch a standalone Vector Browser Chromium window with its own profile (never locks WebView2)."""
     exe, engine = find_chromium_binary()
     if not exe:
         return False, "No Chromium browser (Edge, Chrome, Brave, or Chromium) was found on this PC."
 
-    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    EXTERNAL_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     url = normalize_browser_target(target)
 
     args = [
         exe,
-        f"--user-data-dir={PROFILE_DIR}",
+        f"--user-data-dir={EXTERNAL_PROFILE_DIR}",
         "--no-first-run",
         "--no-default-browser-check",
         "--window-size=1140,740",

@@ -141,17 +141,25 @@ SITE_SEARCH_URLS: Dict[str, str] = {
 
 def is_safe_http_url(url: str) -> bool:
     """Ensure only safe, legitimate http(s) URLs with valid hostnames are opened."""
-    u = url.strip()
-    if not u.lower().startswith(("http://", "https://")):
+    import urllib.parse
+
+    u = (url or "").strip()
+    if not u or any(ch.isspace() or ord(ch) < 32 for ch in u):
         return False
-    # Block credentials in URL (phishing trick user:pass@host) and whitespace/control chars
-    if any(ch.isspace() for ch in u) or "@" in u.split("/", 3)[2:3]:
+    try:
+        parsed = urllib.parse.urlsplit(u)
+    except Exception:
         return False
-    host = u.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    # Block credentials in URL (phishing trick user:pass@host)
+    if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
+        return False
+    host = (parsed.hostname or "").lower()
     if not host or "." not in host or host.startswith(".") or host.endswith("."):
         return False
-    # Reject raw IP addresses for safety unless localhost
-    if re.fullmatch(r"\d+(?:\.\d+){3}", host):
+    # Reject raw IP addresses for safety
+    if re.fullmatch(r"\d+(?:\.\d+){3}", host) or ":" in host:
         return False
     return bool(re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,24}", host))
 

@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional
 
 APP_DIR = Path(__file__).resolve().parent
 VERSION_FILE = APP_DIR / ".vector_version"
-APP_VERSION = "0.12.1"
+APP_VERSION = "0.12.2"
 
 REPO_OWNER = "kaito4515"
 REPO_NAME = "vector"
@@ -136,13 +136,23 @@ def check_for_update(timeout: float = 6.0, app_dir: Path = APP_DIR) -> Dict[str,
         }
 
 
+MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MB zip-bomb safety cap
+
+
 def _extract_zip_safely(zip_bytes: bytes, app_dir: Path = APP_DIR) -> int:
     """Extract updated program files from a GitHub archive ZIP while preserving all user .json files."""
     updated = 0
+    total_bytes = 0
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         for info in zf.infolist():
             if info.is_dir():
                 continue
+            # Skip symlink entries (POSIX S_IFLNK = 0o120000)
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                continue
+            total_bytes += max(0, int(info.file_size))
+            if total_bytes > MAX_UNCOMPRESSED_BYTES:
+                raise RuntimeError("Update archive exceeds 50 MB safety limit; aborted.")
             parts = Path(info.filename).parts
             if len(parts) < 2:
                 continue

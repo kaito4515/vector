@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.12.1 | Updated: 2026-12-05
+                   Current Version: v0.12.2 | Updated: 2026-12-05
 ================================================================================
 
 1. OVERVIEW
@@ -402,10 +402,31 @@ overlay, and local Ollama LLM integration.
     and tightened Vector Start Page CSS (overflow-x: hidden, minmax(0, 1fr))
     in browser_app.py to eliminate horizontal scrolling.
 
+[v0.12.2 — 2026-12-05] Security Hardening & Stability Bug Fixes
+  Security:
+  - Fixed broken "@" credential-phishing check in is_safe_http_url() using
+    urllib.parse.urlsplit (agent_brain.py).
+  - Restricted create_file to Desktop/Documents/Downloads with executable
+    extension blocking in safe_mode, restricted organize_folder to safe user
+    folders, and capped safe_eval_math() exponents against DoS (task_runner.py).
+  - Blocked javascript:/vbscript:/data:/arbitrary file:// in browser_app.py.
+  - Added 50 MB uncompressed zip-bomb cap and symlink skipping in updater.py.
+  - Passed PowerShell arguments via environment variables instead of string
+    interpolation in win32_utils.py (_launch_uwp_app) and desktop_shortcut.py.
+  - Redacted API keys from LLMRequestError responses in llm_client.py.
+  Fixed:
+  - Separated external Pop-Out profile (.vector_browser_external/) from
+    embedded WebView2 (.vector_browser_profile/) to prevent 0x800700AA lock.
+  - Passed per-task cancel_ev into _execute_step() so rapid Stop -> New Task
+    never lets old workers read the new task's unset event.
+  - Fixed "err" -> "error" log tags in task_runner.py.
+  - Added test_security.py covering all security & regression fixes.
+
 
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 27/27 unit tests passing (test_web_scraper.py, test_nlp_research.py,
-  test_llm_client.py, test_updater.py, test_browser_speedtest.py).
+- 34/34 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+  test_llm_client.py, test_updater.py, test_browser_speedtest.py,
+  test_security.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================

@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.12.1`)
+# Vector — Local Desktop AI Agent (`v0.12.2`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -232,16 +232,16 @@ Works for **both** Git clones and ZIP downloads — no manual file copying neede
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.12.2` — Security Hardening & Stability Bug Fixes
+* **Security**: Fixed `@` credential-phishing URL check in `is_safe_http_url()`, restricted `create_file` and `organize_folder` to safe user folders while blocking executable/script creation in safe mode, capped `safe_eval_math()` exponents against DoS, blocked `javascript:`/`data:`/arbitrary `file://` in Browser, added 50 MB zip-bomb & symlink guards in `updater.py`, moved PowerShell parameters to environment variables, and redacted API keys from LLM error messages.
+* **Fixed**: Separated Pop-Out browser profile (`.vector_browser_external/`) from embedded WebView2 (`.vector_browser_profile/`) to prevent `0x800700AA` profile lock errors, passed per-task `cancel_ev` into long steps after rapid Stop → New Task, and fixed `"err"` → `"error"` chat bubble tags.
+
 ### `v0.12.1` — Compact Browser Tab Layout & Zoom Controls
 * **Improved**: Eliminated horizontal scrolling in the embedded Chromium Browser tab by widening the Browser tab view (`480px`, restoring `392px` on Chat/Settings), setting a compact default WebView2 zoom (`0.72` via `put_ZoomFactor`), adding quick **`−`** / **`+`** zoom buttons in the toolbar, and tightening the Vector Start Page CSS (`overflow-x: hidden`, `minmax(0, 1fr)` grid).
 
 ### `v0.12.0` — Embedded Chromium Browser Tab Inside Popup
 * **Added**: Embedded **Chromium (Edge WebView2)** directly inside Vector's popup as its own **Browser (`🌐` / Web)** tab right beside Chat, Clipboard, Reminders, and Settings — complete with Back (`←`), Forward (`→`), Reload (`↻`), Home (`⌂`), URL/search bar, live URL syncing, and Pop-Out (`↗`) button, with zero `pip` installs.
 * **Improved**: Typing `/browser [url|query]` or `"open built-in browser"` now opens and loads directly inside the popup Browser tab.
-
-### `v0.11.0` — Built-in Chromium Browser & Internet Speed Test
-* **Added**: Built-in **Vector Browser** powered by Chromium (`browser_app.py`, `/browser [url|query]`, or **Settings → Built-in Tools → Vector Browser**) with an isolated Vector profile and custom dark Vector Start Page — zero extra downloads.
-* **Added**: Built-in **Internet Speed Test** (`speedtest_util.py`, `/speedtest`, `"test my internet speed"`, or **Settings → Built-in Tools → Run Speed Test**) measuring Ping, Jitter, Download Mbps, and Upload Mbps via Cloudflare with live progress and toast summary.
 
 ---
 

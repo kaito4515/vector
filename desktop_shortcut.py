@@ -290,24 +290,30 @@ def create_desktop_shortcut(app_dir: Path = APP_DIR) -> Tuple[bool, str]:
         desktop = get_desktop_dir()
         lnk_path = desktop / "Vector.lnk"
 
-        def _ps_esc(s: str) -> str:
-            return s.replace("'", "''")
-
         ps_script = (
             "$ws = New-Object -ComObject WScript.Shell; "
-            f"$sc = $ws.CreateShortcut('{_ps_esc(str(lnk_path))}'); "
+            "$sc = $ws.CreateShortcut($env:VEC_LNK); "
             "$sc.TargetPath = 'wscript.exe'; "
-            f"$sc.Arguments = '\"{_ps_esc(str(vbs_path))}\"'; "
-            f"$sc.WorkingDirectory = '{_ps_esc(str(app_dir))}'; "
-            f"$sc.IconLocation = '{_ps_esc(str(ico_path))},0'; "
+            "$sc.Arguments = '\"' + $env:VEC_VBS + '\"'; "
+            "$sc.WorkingDirectory = $env:VEC_DIR; "
+            "$sc.IconLocation = $env:VEC_ICO + ',0'; "
             "$sc.Description = 'Vector — Local Desktop AI Agent'; "
             "$sc.Save()"
         )
+        import os
+
+        env = dict(os.environ)
+        env["VEC_LNK"] = str(lnk_path)
+        env["VEC_VBS"] = str(vbs_path)
+        env["VEC_DIR"] = str(app_dir)
+        env["VEC_ICO"] = str(ico_path)
+
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
             capture_output=True,
             text=True,
             timeout=10,
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode == 0 and lnk_path.is_file():

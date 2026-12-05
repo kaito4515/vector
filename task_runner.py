@@ -35,18 +35,80 @@ SAFE_OPS = {
 
 
 def safe_eval_math(expr: str) -> float:
-    node = ast.parse(expr, mode="eval").body
+    text = (expr or "").strip()
+    if not text or len(text) > 200:
+        raise ValueError("Math expression is empty or too long")
+    node = ast.parse(text, mode="eval").body
 
     def _eval(n: ast.AST) -> float:
-        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
             return float(n.value)
         if isinstance(n, ast.BinOp) and type(n.op) in SAFE_OPS:
-            return float(SAFE_OPS[type(n.op)](_eval(n.left), _eval(n.right)))
+            left = _eval(n.left)
+            right = _eval(n.right)
+            if isinstance(n.op, ast.Pow):
+                if abs(right) > 1000.0 or abs(left) > 1e9:
+                    raise ValueError("Exponent or base too large")
+            return float(SAFE_OPS[type(n.op)](left, right))
         if isinstance(n, ast.UnaryOp) and type(n.op) in SAFE_OPS:
             return float(SAFE_OPS[type(n.op)](_eval(n.operand)))
         raise ValueError("Unsupported math expression")
 
     return _eval(node)
+
+
+_BLOCKED_WRITE_EXTENSIONS = {
+    ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
+    ".exe", ".dll", ".scr", ".com", ".msi", ".py", ".pyw", ".lnk", ".reg", ".hta",
+}
+
+
+def _resolve_safe_user_write_path(raw_path: str, safe_mode: bool = True) -> Path:
+    """Resolve a user file creation path safely within Desktop/Documents/Downloads."""
+    home = Path.home().resolve()
+    allowed_roots = [
+        (home / "Desktop").resolve(),
+        (home / "Documents").resolve(),
+        (home / "Downloads").resolve(),
+    ]
+    p = Path((raw_path or "Desktop/agent_note.txt").strip())
+    if not p.is_absolute():
+        p = home / p
+    resolved = p.resolve()
+    if not any(root == resolved.parent or root in resolved.parents for root in allowed_roots):
+        raise PermissionError(
+            "For safety, Vector can only create files inside Desktop, Documents, or Downloads."
+        )
+    if safe_mode and resolved.suffix.lower() in _BLOCKED_WRITE_EXTENSIONS:
+        raise PermissionError(
+            f"Refused to create potentially executable file type '{resolved.suffix}' in safe mode."
+        )
+    return resolved
+
+
+def _resolve_safe_organize_folder(raw_folder: str) -> Path:
+    """Ensure organize_folder only operates inside safe user folders (never C:\\ or home root)."""
+    home = Path.home().resolve()
+    known = {
+        "downloads": (home / "Downloads").resolve(),
+        "desktop": (home / "Desktop").resolve(),
+        "documents": (home / "Documents").resolve(),
+        "pictures": (home / "Pictures").resolve(),
+        "videos": (home / "Videos").resolve(),
+    }
+    key = (raw_folder or "Downloads").strip()
+    if key.lower() in known:
+        return known[key.lower()]
+    p = Path(key)
+    if not p.is_absolute():
+        p = home / p
+    resolved = p.resolve()
+    allowed_roots = list(known.values())
+    if not any(resolved == root or root in resolved.parents for root in allowed_roots):
+        raise PermissionError(
+            "For safety, Vector can only organize Downloads, Desktop, Documents, Pictures, or Videos (and their subfolders)."
+        )
+    return resolved
 
 
 class TaskRunner:
@@ -212,7 +274,7 @@ class TaskRunner:
             for step in steps:
                 if _is_stale():
                     break
-                self._execute_step(step)
+                self._execute_step(step, cancel_ev=cancel_ev)
             if not _is_stale() and not any(s.action == "reply" for s in steps):
                 done_summary = ", ".join((s.description or s.action) for s in steps[:4])
                 self.brain.remember_turn("assistant", f"Completed: {done_summary}")
@@ -378,7 +440,8 @@ class TaskRunner:
             if line_idx < len(lines) - 1:
                 win32_utils.press_key("enter")
 
-    def _execute_step(self, step: ActionStep) -> None:
+    def _execute_step(self, step: ActionStep, cancel_ev: threading.Event | None = None) -> None:
+        active_cancel = cancel_ev or self._cancel_event
         act = step.action
         p = step.params
         sw, sh = win32_utils.get_screen_size()
@@ -403,7 +466,7 @@ class TaskRunner:
             self.cursor.set_label("Updating...")
             res = updater.apply_update(on_progress=lambda m: self.on_log(m, "muted"))
             if not res.get("ok"):
-                self.on_log(f"Update check failed: {res.get('error', 'Unknown error')}", "err")
+                self.on_log(f"Update check failed: {res.get('error', 'Unknown error')}", "error")
                 return
             if not res.get("updated"):
                 self.on_log(str(res.get("message") or "Vector is already up to date!"), "agent")
@@ -427,22 +490,22 @@ class TaskRunner:
             bx, by = self._pick_random_web_point(sw, sh)
             self.cursor.move_to(bx, by, label="Vector Browser")
             ok, msg = browser_app.open_vector_browser(target=target, app_mode=app_mode)
-            self.on_log(msg, "agent" if ok else "err")
+            self.on_log(msg, "agent" if ok else "error")
             return
 
         if act == "speedtest":
             import speedtest_util
 
-            wander = self._start_thinking_wander("Speed Test...")
+            wander = self._start_thinking_wander("Speed Test...", cancel_ev=active_cancel)
             try:
                 res = speedtest_util.run_speedtest(
                     on_progress=lambda m: self.on_log(m, "muted"),
-                    cancel_event=self._cancel_event,
+                    cancel_event=active_cancel,
                 )
             finally:
                 wander.set()
 
-            if res.get("cancelled"):
+            if res.get("cancelled") or active_cancel.is_set():
                 return
             report = speedtest_util.format_speedtest_report(res)
             self.brain.remember_turn("assistant", report)
@@ -550,17 +613,17 @@ class TaskRunner:
                 self.on_log(msg, "muted")
 
             agent = OllamaWebAgent(self.brain.config)
-            w_stop = self._start_thinking_wander("Searching...")
+            w_stop = self._start_thinking_wander("Searching...", cancel_ev=active_cancel)
             try:
                 res = agent.search_and_answer(
                     query,
                     target_url=target_url,
                     on_progress=_prog,
-                    cancel_event=self._cancel_event,
+                    cancel_event=active_cancel,
                 )
             finally:
                 w_stop.set()
-            if self._cancel_event.is_set():
+            if active_cancel.is_set():
                 return
 
             answer = str(res.get("answer") or "").strip()
@@ -613,16 +676,16 @@ class TaskRunner:
                     self.on_log(msg, "muted")
 
                 agent = OllamaWebAgent(self.brain.config)
-                w_stop = self._start_thinking_wander("Researching...")
+                w_stop = self._start_thinking_wander("Researching...", cancel_ev=active_cancel)
                 try:
                     res = agent.search_and_answer(
                         topic,
                         on_progress=_prog,
-                        cancel_event=self._cancel_event,
+                        cancel_event=active_cancel,
                     )
                 finally:
                     w_stop.set()
-                if self._cancel_event.is_set():
+                if active_cancel.is_set():
                     return
 
                 facts = [str(f).strip() for f in (res.get("facts") or []) if str(f).strip()]
@@ -763,7 +826,7 @@ class TaskRunner:
             self.cursor.set_label(f"Waiting {secs:g}s")
             end = time.time() + secs
             while time.time() < end:
-                if self._cancel_event.is_set():
+                if active_cancel.is_set():
                     return
                 time.sleep(0.05)
             return
@@ -980,7 +1043,7 @@ class TaskRunner:
                 out_file,
                 duration_sec=duration,
                 fps=fps,
-                cancel_event=self._cancel_event,
+                cancel_event=active_cancel,
             )
             self.cursor.show("Recording saved")
             self.cursor.pulse_click()
@@ -1067,9 +1130,8 @@ class TaskRunner:
         if act == "create_file":
             rel = str(p.get("path", "Desktop/agent_note.txt"))
             content = str(p.get("content", ""))
-            target = Path(rel)
-            if not target.is_absolute():
-                target = Path.home() / target
+            safe_mode = bool(getattr(self.brain.config, "safe_mode", True))
+            target = _resolve_safe_user_write_path(rel, safe_mode=safe_mode)
             self.cursor.move_to(int(sw * 0.35), int(sh * 0.40), label="Writing file")
             self.cursor.pulse_click()
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -1179,15 +1241,7 @@ class TaskRunner:
         if act == "organize_folder":
             raw_folder = str(p.get("folder", "Downloads")).strip()
             dry_run = bool(p.get("dry_run", False))
-            known = {
-                "downloads": Path.home() / "Downloads",
-                "desktop": Path.home() / "Desktop",
-                "documents": Path.home() / "Documents",
-                "pictures": Path.home() / "Pictures",
-            }
-            folder_path = known.get(raw_folder.lower(), Path(raw_folder))
-            if not folder_path.is_absolute():
-                folder_path = Path.home() / folder_path
+            folder_path = _resolve_safe_organize_folder(raw_folder)
             self.cursor.move_to(int(sw * 0.42), int(sh * 0.48), label=f"{'Preview' if dry_run else 'Sorting'} {folder_path.name}")
             self.cursor.pulse_click()
             total, counts = win32_utils.organize_folder(folder_path, dry_run=dry_run)

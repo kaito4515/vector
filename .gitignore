@@ -12,3 +12,4 @@ notes.json
 reminders.json
 .vector_version
 .vector_browser_profile/
+.vector_browser_external/

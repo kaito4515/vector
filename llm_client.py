@@ -291,10 +291,15 @@ def call_llm_chat(
             err_body = exc.read().decode("utf-8", errors="replace")[:260].strip()
         except Exception:
             pass
+        if api_key and err_body:
+            err_body = err_body.replace(api_key, "[REDACTED]")
         detail = f"HTTP {exc.code}: {err_body}" if err_body else f"HTTP {exc.code} {exc.reason}"
         raise LLMRequestError(f"LLM request failed ({get_provider_label(provider)}): {detail}") from exc
     except Exception as exc:
-        raise LLMRequestError(f"Could not reach {get_provider_label(provider)} at {url}: {exc}") from exc
+        err_msg = str(exc)
+        if api_key:
+            err_msg = err_msg.replace(api_key, "[REDACTED]")
+        raise LLMRequestError(f"Could not reach {get_provider_label(provider)} at {url}: {err_msg}") from exc
 
     if api_type == "ollama":
         return str((data.get("message") or {}).get("content", "") or data.get("response", "")).strip()

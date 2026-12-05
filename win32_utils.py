@@ -1528,18 +1528,24 @@ def _find_common_install_exe(query: str) -> Optional[Path]:
 
 def _launch_uwp_app(query: str) -> Optional[str]:
     """Try launching a Windows Store / Start App via Get-StartApps."""
-    safe_q = query.replace("'", "''")
+    safe_q = re.sub(r"[^a-zA-Z0-9 ._-]", "", query or "").strip()
+    if not safe_q:
+        return None
     ps = (
-        f"$a = Get-StartApps | Where-Object {{ $_.Name -like '*{safe_q}*' }} | "
+        "$q = $env:VEC_APP_QUERY; "
+        "$a = Get-StartApps | Where-Object { $_.Name -like ('*' + $q + '*') } | "
         "Sort-Object { $_.Name.Length } | Select-Object -First 1; "
         "if ($a) { Start-Process ('shell:AppsFolder\\' + $a.AppID); Write-Output $a.Name }"
     )
     try:
+        env = dict(os.environ)
+        env["VEC_APP_QUERY"] = safe_q
         res = subprocess.run(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
             capture_output=True,
             text=True,
             timeout=6,
+            env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         name = res.stdout.strip()
