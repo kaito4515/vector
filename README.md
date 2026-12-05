@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.12.2`)
+# Vector — Local Desktop AI Agent (`v0.13.0`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -230,7 +230,39 @@ Works for **both** Git clones and ZIP downloads — no manual file copying neede
 
 ---
 
+## Custom Plugins (Extend Vector Yourself)
+
+Anyone can add custom slash commands or natural-language triggers to Vector by dropping a `.py` file into the **`plugins/`** folder — no rebuild or `pip install` needed.
+
+1. Open **Settings → Custom Plugins → Open Plugins Folder** (or open `vector/plugins/`).
+2. Create a new `.py` file (e.g. `my_plugin.py`) — see `plugins/quick_tools.py` for a working example:
+   ```python
+   PLUGIN_INFO = {
+       "name": "My Custom Plugin",
+       "version": "1.0.0",
+       "author": "You",
+       "description": "Adds a /shout command.",
+   }
+
+   def register(ctx):
+       ctx.add_command(
+           "/shout",
+           lambda arg, api: arg.upper() if arg else "SAY SOMETHING!",
+           takes_arg=True,
+           usage="<text>  (UPPERCASE text)",
+       )
+   ```
+3. Click **Reload Plugins** in Settings (or type **`/reload`** in chat) — your new command immediately appears in the `/` autocomplete popup!
+4. Available `api` helpers inside handlers: `api.log(msg)`, `api.notify(title, msg)`, `api.ask_llm(prompt)`, `api.open_browser(url)`, `api.copy(text)`, and `api.config`.
+5. Use **`/plugins`** or the toggles in **Settings → Custom Plugins** to enable/disable plugins anytime. Custom plugins are automatically preserved when updating via `/update`.
+
+---
+
 ## Latest Updates (Last 3 Releases)
+
+### `v0.13.0` — Custom Plugin System
+* **Added**: Drop-in Python plugin loader (`plugin_manager.py`) with `plugins/` folder support, example plugin (`plugins/quick_tools.py` adding `/flip` and `/roll`), `/plugins` & `/reload` hot-reload commands, dynamic `/` autocomplete integration, and a **Custom Plugins** manager card in Settings (enable/disable toggles, Open Plugins Folder, Reload Plugins).
+* **Protected**: Custom user plugins in `plugins/` are preserved automatically during 1-click `/update` installs, and buggy plugins are isolated so they never crash Vector.
 
 ### `v0.12.2` — Security Hardening & Stability Bug Fixes
 * **Security**: Fixed `@` credential-phishing URL check in `is_safe_http_url()`, restricted `create_file` and `organize_folder` to safe user folders while blocking executable/script creation in safe mode, capped `safe_eval_math()` exponents against DoS, blocked `javascript:`/`data:`/arbitrary `file://` in Browser, added 50 MB zip-bomb & symlink guards in `updater.py`, moved PowerShell parameters to environment variables, and redacted API keys from LLM error messages.
@@ -238,10 +270,6 @@ Works for **both** Git clones and ZIP downloads — no manual file copying neede
 
 ### `v0.12.1` — Compact Browser Tab Layout & Zoom Controls
 * **Improved**: Eliminated horizontal scrolling in the embedded Chromium Browser tab by widening the Browser tab view (`480px`, restoring `392px` on Chat/Settings), setting a compact default WebView2 zoom (`0.72` via `put_ZoomFactor`), adding quick **`−`** / **`+`** zoom buttons in the toolbar, and tightening the Vector Start Page CSS (`overflow-x: hidden`, `minmax(0, 1fr)` grid).
-
-### `v0.12.0` — Embedded Chromium Browser Tab Inside Popup
-* **Added**: Embedded **Chromium (Edge WebView2)** directly inside Vector's popup as its own **Browser (`🌐` / Web)** tab right beside Chat, Clipboard, Reminders, and Settings — complete with Back (`←`), Forward (`→`), Reload (`↻`), Home (`⌂`), URL/search bar, live URL syncing, and Pop-Out (`↗`) button, with zero `pip` installs.
-* **Improved**: Typing `/browser [url|query]` or `"open built-in browser"` now opens and loads directly inside the popup Browser tab.
 
 ---
 

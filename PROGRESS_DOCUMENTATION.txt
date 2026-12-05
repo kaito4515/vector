@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.12.2 | Updated: 2026-12-05
+                   Current Version: v0.13.0 | Updated: 2026-12-05
 ================================================================================
 
 1. OVERVIEW
@@ -422,11 +422,25 @@ overlay, and local Ollama LLM integration.
   - Fixed "err" -> "error" log tags in task_runner.py.
   - Added test_security.py covering all security & regression fixes.
 
+[v0.13.0 — 2026-12-05] Custom Plugin System
+  Added:
+  - Drop-in zero-dependency Python plugin loader (plugin_manager.py) scanning
+    `plugins/*.py` with PluginContext (add_command, add_keyword), safe PluginAPI
+    (log, notify, ask_llm, open_browser, copy, config), error isolation, and
+    hot-reloading without restarting Vector.
+  - Shipped example plugin `plugins/quick_tools.py` adding `/flip` & `/roll`.
+  - Added `/plugins` and `/reload` slash commands, dynamic plugin slash command
+    merging into the `/` autocomplete popup, `disabled_plugins` persistence in
+    config.py, and a Custom Plugins section in Settings (enable/disable toggles,
+    Open Plugins Folder, Reload Plugins).
+  - Protected existing user files in `plugins/` inside updater.py and added
+    test_plugins.py + Custom Plugins tutorial in README.md.
+
 
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 34/34 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+- 36/36 unit tests passing (test_web_scraper.py, test_nlp_research.py,
   test_llm_client.py, test_updater.py, test_browser_speedtest.py,
-  test_security.py).
+  test_security.py, test_plugins.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================

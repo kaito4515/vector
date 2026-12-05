@@ -10,6 +10,7 @@ from config import AgentConfig
 from cursor_overlay import GhostCursorOverlay
 from llm_client import detect_local_llms, is_local_endpoint
 from local_store import LocalStore
+from plugin_manager import PluginManager
 from task_runner import TaskRunner
 from taskbar_widget import TaskbarWidget
 from toast_notifier import ToastNotifier
@@ -34,7 +35,9 @@ def main() -> None:
         pass
 
     cursor = GhostCursorOverlay(root, config)
-    brain = LocalAgentBrain(config)
+    plugin_manager = PluginManager(config)
+    plugin_manager.reload()
+    brain = LocalAgentBrain(config, plugin_manager=plugin_manager)
     notifier = ToastNotifier(root, config)
     replay_buffer = win32_utils.ReplayBuffer(
         max_seconds=int(getattr(config, "replay_max_seconds", 60) or 60),
@@ -77,6 +80,11 @@ def main() -> None:
         if w is not None:
             w.open_browser_tab(target)
 
+    def on_plugins_changed() -> None:
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.refresh_plugins_ui()
+
     runner = TaskRunner(
         brain=brain,
         cursor=cursor,
@@ -89,6 +97,8 @@ def main() -> None:
         on_quit=on_quit_from_runner,
         replay_buffer=replay_buffer,
         on_open_browser=on_open_browser,
+        plugin_manager=plugin_manager,
+        on_plugins_changed=on_plugins_changed,
     )
 
     def on_hotkey_triggered() -> None:
@@ -136,6 +146,7 @@ def main() -> None:
         on_quit=on_quit,
         on_notify=on_notify,
         on_clear_chat=brain.clear_turns,
+        plugin_manager=plugin_manager,
     )
     widget_holder["widget"] = widget
 

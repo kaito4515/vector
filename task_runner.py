@@ -127,6 +127,8 @@ class TaskRunner:
         on_quit: Callable[[], None] | None = None,
         replay_buffer: win32_utils.ReplayBuffer | None = None,
         on_open_browser: Callable[[str], None] | None = None,
+        plugin_manager=None,
+        on_plugins_changed: Callable[[], None] | None = None,
     ) -> None:
         self.brain = brain
         self.cursor = cursor
@@ -139,6 +141,8 @@ class TaskRunner:
         self.on_quit = on_quit
         self.replay_buffer = replay_buffer
         self.on_open_browser = on_open_browser
+        self.plugin_manager = plugin_manager
+        self.on_plugins_changed = on_plugins_changed
 
         self._lock = threading.Lock()
         self._task_id: int = 0
@@ -458,6 +462,65 @@ class TaskRunner:
             self.on_log("Shutting down Vector. See you later!", "muted")
             if self.on_quit is not None:
                 self.on_quit()
+            return
+
+        if act == "list_plugins":
+            if self.plugin_manager is None:
+                self.on_log("Plugin system is not initialized.", "warn")
+                return
+            self.on_log(self.plugin_manager.format_summary(), "agent")
+            return
+
+        if act == "reload_plugins":
+            if self.plugin_manager is None:
+                self.on_log("Plugin system is not initialized.", "warn")
+                return
+            loaded, errs = self.plugin_manager.reload()
+            if self.on_plugins_changed is not None:
+                try:
+                    self.on_plugins_changed()
+                except Exception:
+                    pass
+            msg = f"Reloaded plugins: {loaded} active" + (f", {errs} error(s)." if errs else ".")
+            self.on_log(msg, "agent" if errs == 0 else "warn")
+            return
+
+        if act in ("run_plugin_command", "run_plugin_keyword"):
+            if self.plugin_manager is None:
+                self.on_log("Plugin system is not initialized.", "warn")
+                return
+            from plugin_manager import PluginAPI
+
+            api = PluginAPI(
+                config=self.brain.config,
+                on_log=self.on_log,
+                on_notify=self.on_notify,
+                on_open_browser=self.on_open_browser,
+            )
+            try:
+                if act == "run_plugin_command":
+                    cmd_name = str(p.get("command") or "")
+                    arg = str(p.get("arg") or "")
+                    p_cmd = self.plugin_manager.match_slash(cmd_name)
+                    if p_cmd is None:
+                        self.on_log(f"Plugin command '{cmd_name}' is no longer loaded.", "warn")
+                        return
+                    self.cursor.set_label(f"Plugin: {p_cmd.command}")
+                    out = p_cmd.handler(arg, api)
+                else:
+                    text = str(p.get("text") or "")
+                    kw = self.plugin_manager.match_keyword(text)
+                    if kw is None:
+                        return
+                    rule, m = kw
+                    self.cursor.set_label(f"Plugin: {rule.plugin_id}")
+                    out = rule.handler(text, m, api)
+                if out is not None and str(out).strip():
+                    reply_txt = str(out).strip()
+                    self.brain.remember_turn("assistant", reply_txt)
+                    self.on_log(reply_txt, "agent")
+            except Exception as exc:
+                self.on_log(f"Plugin error: {exc}", "error")
             return
 
         if act == "update_vector":

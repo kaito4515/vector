@@ -879,6 +879,7 @@ class TaskbarWidget:
         on_quit: Callable[[], None],
         on_notify: Optional[Callable[[str, str], None]] = None,
         on_clear_chat: Optional[Callable[[], None]] = None,
+        plugin_manager=None,
     ) -> None:
         self.root = root
         self.config = config
@@ -889,6 +890,7 @@ class TaskbarWidget:
         self.on_quit = on_quit
         self.on_notify = on_notify
         self.on_clear_chat = on_clear_chat
+        self.plugin_manager = plugin_manager
 
         # Adapt popup height gracefully to screen height (e.g. 720p displays)
         _, sh = win32_utils.get_screen_size()
@@ -1416,6 +1418,8 @@ class TaskbarWidget:
             ("/clip", False, "Show clipboard history"),
             ("/stats", False, "Check RAM / CPU usage"),
             ("/py", True, "<command>  (offline Python)"),
+            ("/plugins", False, "List installed custom plugins"),
+            ("/reload", False, "Hot-reload plugins folder"),
             ("/help", False, "List all slash commands"),
         ]
         self._slash_visible = False
@@ -1448,7 +1452,13 @@ class TaskbarWidget:
             self._hide_slash_popup()
             return
         prefix = raw.lower()
-        matches = [item for item in self._slash_commands if item[0].startswith(prefix)][:7]
+        all_cmds = list(self._slash_commands)
+        if self.plugin_manager is not None:
+            existing = {c[0] for c in all_cmds}
+            for item in self.plugin_manager.get_slash_command_entries():
+                if item[0] not in existing:
+                    all_cmds.append(item)
+        matches = [item for item in all_cmds if item[0].startswith(prefix)][:7]
         if not matches:
             self._hide_slash_popup()
             return
@@ -2178,6 +2188,68 @@ class TaskbarWidget:
         self._speedtest_tool_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
         self._speedtest_tool_btn.bind("<Button-1>", lambda _e: self._run_builtin_speedtest())
         self._bind_settings_scroll(self._speedtest_tool_btn)
+
+        # --- Section 3.45: Custom Plugins ---
+        self._section_label(inner, "CUSTOM PLUGINS")
+
+        plugins_card = tk.Frame(inner, bg=BG_CARD, padx=12, pady=10)
+        plugins_card.pack(fill="x", pady=(0, 12))
+        self._bind_settings_scroll(plugins_card)
+
+        p_btn_row = tk.Frame(plugins_card, bg=BG_CARD)
+        p_btn_row.pack(fill="x", pady=(0, 8))
+        p_btn_row.columnconfigure(0, weight=1)
+        p_btn_row.columnconfigure(1, weight=1)
+        self._bind_settings_scroll(p_btn_row)
+
+        self._open_plugins_btn = tk.Label(
+            p_btn_row,
+            text="Open Plugins Folder",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=5,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._open_plugins_btn.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self._open_plugins_btn.bind("<Button-1>", lambda _e: self._open_plugins_folder())
+        self._bind_settings_scroll(self._open_plugins_btn)
+
+        self._reload_plugins_btn = tk.Label(
+            p_btn_row,
+            text="Reload Plugins",
+            fg=TEXT_MAIN,
+            bg=BG_PANEL,
+            font=("Segoe UI", 8, "bold"),
+            padx=6,
+            pady=5,
+            highlightthickness=1,
+            highlightbackground=self._accent,
+            cursor="hand2",
+        )
+        self._reload_plugins_btn.grid(row=0, column=1, sticky="ew", padx=(4, 0))
+        self._reload_plugins_btn.bind("<Button-1>", lambda _e: self._reload_plugins_clicked())
+        self._bind_settings_scroll(self._reload_plugins_btn)
+
+        self._plugins_list_frame = tk.Frame(plugins_card, bg=BG_CARD)
+        self._plugins_list_frame.pack(fill="x")
+        self._bind_settings_scroll(self._plugins_list_frame)
+        self._plugins_status_lbl = tk.Label(
+            plugins_card,
+            text="Drop any .py plugin into plugins/ and click Reload Plugins.",
+            fg=TEXT_MUTED,
+            bg=BG_CARD,
+            font=("Segoe UI", 7),
+            anchor="w",
+            justify="left",
+            wraplength=275,
+        )
+        self._plugins_status_lbl.pack(fill="x", pady=(6, 0))
+        self._bind_settings_scroll(self._plugins_status_lbl)
+        self._populate_plugins_list()
 
         # --- Section 3.5: Startup & Desktop Shortcut ---
         self._section_label(inner, "STARTUP & DESKTOP SHORTCUT")
@@ -3251,6 +3323,103 @@ class TaskbarWidget:
     def _run_builtin_speedtest(self) -> None:
         self._switch_view("chat")
         self.on_submit("/speedtest", None)
+
+    def _open_plugins_folder(self) -> None:
+        import os
+        from plugin_manager import PLUGINS_DIR
+
+        folder = self.plugin_manager.ensure_dir() if self.plugin_manager is not None else PLUGINS_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(folder))
+        except Exception:
+            pass
+
+    def _reload_plugins_clicked(self) -> None:
+        if self.plugin_manager is None:
+            return
+        loaded, errs = self.plugin_manager.reload()
+        self._populate_plugins_list()
+        if hasattr(self, "_plugins_status_lbl"):
+            msg = f"Loaded {loaded} plugin(s)" + (f" ({errs} error)" if errs else " cleanly.")
+            self._plugins_status_lbl.configure(text=msg)
+
+    def refresh_plugins_ui(self) -> None:
+        try:
+            self.root.after(0, self._populate_plugins_list)
+        except Exception:
+            pass
+
+    def _populate_plugins_list(self) -> None:
+        if not hasattr(self, "_plugins_list_frame"):
+            return
+        for child in self._plugins_list_frame.winfo_children():
+            child.destroy()
+        if self.plugin_manager is None or not self.plugin_manager.plugins:
+            empty = tk.Label(
+                self._plugins_list_frame,
+                text="No plugins found in plugins/.",
+                fg=TEXT_MUTED,
+                bg=BG_CARD,
+                font=("Segoe UI", 8),
+                anchor="w",
+            )
+            empty.pack(fill="x", pady=2)
+            self._bind_settings_scroll(empty)
+            return
+
+        for pid, info in self.plugin_manager.plugins.items():
+            row = tk.Frame(self._plugins_list_frame, bg=BG_PANEL, padx=8, pady=6)
+            row.pack(fill="x", pady=2)
+            self._bind_settings_scroll(row)
+
+            left = tk.Frame(row, bg=BG_PANEL)
+            left.pack(side="left", fill="x", expand=True)
+            self._bind_settings_scroll(left)
+
+            t_lbl = tk.Label(
+                left,
+                text=f"{info.name} v{info.version}",
+                fg=TEXT_MAIN,
+                bg=BG_PANEL,
+                font=("Segoe UI", 8, "bold"),
+                anchor="w",
+            )
+            t_lbl.pack(fill="x")
+            self._bind_settings_scroll(t_lbl)
+
+            if info.error:
+                sub_txt = f"Error: {info.error[:52]}"
+                sub_fg = STATUS_ERR
+            elif not info.enabled:
+                sub_txt = "Disabled"
+                sub_fg = TEXT_MUTED
+            else:
+                cmds = ", ".join(info.commands) if info.commands else info.description or "Active"
+                sub_txt = cmds[:56]
+                sub_fg = TEXT_MUTED
+
+            s_lbl = tk.Label(
+                left,
+                text=sub_txt,
+                fg=sub_fg,
+                bg=BG_PANEL,
+                font=("Segoe UI", 7),
+                anchor="w",
+            )
+            s_lbl.pack(fill="x")
+            self._bind_settings_scroll(s_lbl)
+
+            var = tk.BooleanVar(value=info.enabled)
+
+            def _toggle(p_id=pid, v=var) -> None:
+                if self.plugin_manager is not None:
+                    self.plugin_manager.set_enabled(p_id, bool(v.get()))
+                    self._populate_plugins_list()
+
+            sw = ToggleSwitch(row, var, accent=self._accent, bg=BG_PANEL, command=_toggle)
+            sw.pack(side="right", padx=(6, 0))
+            self._bind_settings_scroll(sw)
 
     def _create_desktop_shortcut_clicked(self) -> None:
         """Create a 'Vector' Desktop shortcut with the rounded black cursor icon."""

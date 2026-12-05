@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 
@@ -176,6 +176,7 @@ class AgentConfig:
     replay_max_seconds: int = 60  # Max seconds kept in replay buffer (~20 MB RAM at 12 FPS)
     replay_fps: int = 12  # Smooth & lightweight default FPS for background replay buffer
     start_with_windows: bool = False  # Auto-launch Vector on Windows sign-in (HKCU Run)
+    disabled_plugins: List[str] = field(default_factory=list)  # Plugin IDs toggled off in Settings
 
     def apply_theme_color(self, color_name: str) -> None:
         key = (color_name or "blue").lower()

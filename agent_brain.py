@@ -236,8 +236,9 @@ class LocalAgentBrain:
         "Tip: You can chain commands together like 'open notepad and type Meeting notes'.",
     ]
 
-    def __init__(self, config: AgentConfig) -> None:
+    def __init__(self, config: AgentConfig, plugin_manager: Any = None) -> None:
         self.config = config
+        self.plugin_manager = plugin_manager
         self._user_name: Optional[str] = None
         self._recent_turns: List[Dict[str, str]] = []
         self._last_research_topic: Optional[str] = None
@@ -626,12 +627,30 @@ class LocalAgentBrain:
         if cmd in ("/speedtest", "/speed"):
             return [ActionStep("speedtest", {}, "Running internet speed test")], "slash-command"
 
+        if cmd in ("/plugins", "/plugin"):
+            return [ActionStep("list_plugins", {}, "Listing plugins")], "slash-command"
+
+        if cmd in ("/reload", "/reloadplugins"):
+            return [ActionStep("reload_plugins", {}, "Reloading plugins")], "slash-command"
+
+        if self.plugin_manager is not None:
+            p_cmd = self.plugin_manager.match_slash(cmd)
+            if p_cmd is not None:
+                return [
+                    ActionStep(
+                        "run_plugin_command",
+                        {"command": p_cmd.command, "arg": arg},
+                        f"Plugin {p_cmd.command}",
+                    )
+                ], f"plugin ({p_cmd.plugin_id})"
+
         if cmd in ("/help", "/commands", "/?"):
             help_msg = (
                 "Slash Commands:\n"
                 "• /clear — Clear chat & reset context\n"
                 "• /browser [url|query] — Open Vector's built-in Chromium browser\n"
                 "• /speedtest — Run built-in internet speed test (ping, down, up)\n"
+                "• /plugins • /reload — Manage & hot-reload custom plugins\n"
                 "• /update — Check & install the latest Vector update\n"
                 "• /exit (or /quit) — Close Vector\n"
                 "• /search <query> — Live Ollama web search & scrape\n"
@@ -1247,6 +1266,13 @@ class LocalAgentBrain:
             low,
         ):
             return [ActionStep("speedtest", {}, "Running internet speed test")]
+
+        # Custom plugin keyword triggers
+        if self.plugin_manager is not None:
+            kw = self.plugin_manager.match_keyword(clause)
+            if kw is not None:
+                rule, _m = kw
+                return [ActionStep("run_plugin_keyword", {"text": clause}, f"Plugin ({rule.plugin_id})")]
 
         # Built-in Chromium browser
         m_vbr = re.match(

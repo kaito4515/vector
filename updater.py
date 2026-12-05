@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional
 
 APP_DIR = Path(__file__).resolve().parent
 VERSION_FILE = APP_DIR / ".vector_version"
-APP_VERSION = "0.12.2"
+APP_VERSION = "0.13.0"
 
 REPO_OWNER = "kaito4515"
 REPO_NAME = "vector"
@@ -165,8 +165,10 @@ def _extract_zip_safely(zip_bytes: bytes, app_dir: Path = APP_DIR) -> int:
             dest = (app_dir / rel).resolve()
             if app_dir.resolve() not in dest.parents and dest != app_dir.resolve():
                 continue
-            # Never overwrite an existing user .json file
+            # Never overwrite an existing user .json file or existing plugin file
             if dest.suffix.lower() == ".json" and dest.exists():
+                continue
+            if rel_posix.startswith("plugins/") and dest.exists():
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info, "r") as src, open(dest, "wb") as dst:
