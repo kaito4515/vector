@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.0 | Updated: 2026-12-06
+                   Current Version: v0.15.1 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -510,6 +510,17 @@ overlay, and local Ollama LLM integration.
     widths dynamically with the selected popup size.
   - Added regression tests in test_animations.py for popup size presets, live
     resizing, custom transition clamping, and 0ms instant mode.
+
+
+[v0.15.1 — 2026-12-06] Zero-Jitter Popup Resizing (Fade Out -> Smooth Resize -> Fade In)
+  Improved:
+  - Updated _animate_popup_size_change() and _animate_menu_transition() in
+    taskbar_widget.py to fade the active tab out into a clean empty solid
+    BG_PANEL surface before resizing at 60fps with zero child widget or canvas
+    reflows, then pack the tab once at exact final dimensions and fade the
+    title back in (preserving scroll position in Settings).
+  - Updated test_animations.py to assert live widgets stay unpacked during
+    popup resize and restore cleanly afterward.
 
 
 6. VERIFICATION STATUS

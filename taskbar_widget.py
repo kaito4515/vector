@@ -3464,22 +3464,25 @@ class TaskbarWidget:
             except Exception:
                 pass
 
-    def _pack_view_content(self, target: str) -> None:
+    def _pack_view_content(self, target: str, preserve_scroll: bool = False) -> None:
         self._unpack_all_views()
         if target == "browser":
             self._browser_view.pack(fill="both", expand=True)
             self._browser_view.ensure_started()
         elif target == "settings":
             self._settings_view.pack(fill="both", expand=True)
-            self._settings_canvas.yview_moveto(0.0)
+            if not preserve_scroll:
+                self._settings_canvas.yview_moveto(0.0)
         elif target == "reminders":
             self._refresh_reminders_ui()
             self._reminders_view.pack(fill="both", expand=True)
-            self._rem_canvas.yview_moveto(0.0)
+            if not preserve_scroll:
+                self._rem_canvas.yview_moveto(0.0)
         elif target == "clipboard":
             self._refresh_clipboard_ui()
             self._clipboard_view.pack(fill="both", expand=True)
-            self._clip_canvas.yview_moveto(0.0)
+            if not preserve_scroll:
+                self._clip_canvas.yview_moveto(0.0)
         else:
             self._chat_view.pack(fill="both", expand=True)
 
@@ -3512,7 +3515,7 @@ class TaskbarWidget:
             return 280
 
     def _animate_popup_size_change(self, target_w: int, target_h: int) -> None:
-        """Smoothly glide popup width and height when changing Small / Medium / Big in Settings."""
+        """Fade out the active tab, smoothly resize the empty solid panel at 60fps, then fade the tab back in."""
         self._cancel_resize_anim(restore_title=True)
         if self._app_closing or not self._menu_open or self._menu_closing or self._menu_animating:
             self._current_menu_w = target_w
@@ -3527,6 +3530,7 @@ class TaskbarWidget:
         start_w = self._current_menu_w
         start_h = self._current_menu_h
         self.menu_h = target_h
+        active_view = self._active_view
         dur_ms = self._get_transition_ms()
         if dur_ms <= 0 or (start_w == target_w and start_h == target_h):
             self._current_menu_w = target_w
@@ -3535,11 +3539,37 @@ class TaskbarWidget:
             self._menu_target_pos = (mx, my)
             self.menu.geometry(f"{target_w}x{target_h}+{mx}+{my}")
             self.menu.update_idletasks()
+            if active_view == "browser" and hasattr(self, "_browser_view"):
+                self._browser_view.sync_bounds()
             return
 
+        # Remember current Settings scroll offset so resizing in-place never jumps the scroll bar
+        saved_scroll = 0.0
+        try:
+            if active_view == "settings":
+                saved_scroll = float(self._settings_canvas.yview()[0])
+        except Exception:
+            saved_scroll = 0.0
+
+        if hasattr(self, "_browser_view"):
+            self._browser_view.set_visible(False)
+
         self._resize_animating = True
+        self._menu_alpha = 1.0
+        try:
+            self.menu.attributes("-alpha", 1.0)
+        except Exception:
+            pass
+        self._show_title_skeleton(0.20)
+        self._unpack_all_views()
+        self._transition_canvas.pack(fill="both", expand=True)
+        self._draw_body_skeleton(active_view, start_w, 0.85)
+
         t0 = time.perf_counter()
         dur_s = dur_ms / 1000.0
+        cleared = {"done": False}
+        revealed = {"done": False}
+        last_geom = {"w": start_w, "h": start_h}
 
         def _tick() -> None:
             if self._app_closing or not self._menu_open or self._menu_closing:
@@ -3547,27 +3577,71 @@ class TaskbarWidget:
                 self._resize_animating = False
                 return
             p = min(1.0, (time.perf_counter() - t0) / dur_s)
-            ease = _smootherstep(p)
-            cur_w = int(round(start_w + (target_w - start_w) * ease))
-            cur_h = int(round(start_h + (target_h - start_h) * ease))
-            self._current_menu_w = cur_w
-            self._current_menu_h = cur_h
-            cur_mx, cur_my = self._compute_menu_pos(cur_w, cur_h)
-            self.menu.geometry(f"{cur_w}x{cur_h}+{cur_mx}+{cur_my}")
+
+            if p < 0.22:
+                # Phase 1: Smoothly fade out tab skeleton into solid BG_PANEL
+                u = _smootherstep(p / 0.22)
+                self._show_title_skeleton(0.20 + 0.45 * u)
+                self._draw_body_skeleton(active_view, start_w, max(0.0, 0.85 * (1.0 - u)))
+            elif p < 0.80:
+                # Phase 2: Resize clean empty solid panel with ZERO child widget reflows (glass-smooth 60fps!)
+                if not cleared["done"]:
+                    cleared["done"] = True
+                    try:
+                        self._transition_canvas.delete("all")
+                    except Exception:
+                        pass
+                u = (p - 0.22) / 0.58
+                ease = _smootherstep(u)
+                cur_w = int(round(start_w + (target_w - start_w) * ease))
+                cur_h = int(round(start_h + (target_h - start_h) * ease))
+                self._current_menu_w = cur_w
+                self._current_menu_h = cur_h
+                if cur_w != last_geom["w"] or cur_h != last_geom["h"]:
+                    last_geom["w"] = cur_w
+                    last_geom["h"] = cur_h
+                    cur_mx, cur_my = self._compute_menu_pos(cur_w, cur_h)
+                    self.menu.geometry(f"{cur_w}x{cur_h}+{cur_mx}+{cur_my}")
+                shimmer = 0.55 + 0.45 * (1.0 - abs(2.0 * u - 1.0))
+                self._show_title_skeleton(shimmer)
+            else:
+                # Phase 3: Snap exact final size, pack real tab ONCE (zero button jitter!), fade title back in
+                if not revealed["done"]:
+                    revealed["done"] = True
+                    self._current_menu_w = target_w
+                    self._current_menu_h = target_h
+                    end_mx, end_my = self._compute_menu_pos(target_w, target_h)
+                    self._menu_target_pos = (end_mx, end_my)
+                    self.menu.geometry(f"{target_w}x{target_h}+{end_mx}+{end_my}")
+                    self._pack_view_content(active_view, preserve_scroll=True)
+                    if active_view == "settings" and saved_scroll > 0.0:
+                        try:
+                            self.menu.update_idletasks()
+                            self._settings_canvas.yview_moveto(saved_scroll)
+                        except Exception:
+                            pass
+                    self._show_title_text(active_view, fg_color=BG_HEADER)
+                u = _smootherstep((p - 0.80) / 0.20)
+                try:
+                    self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
+                except Exception:
+                    pass
+
             if p < 1.0:
                 self._resize_anim_timer = self.root.after(10, _tick)
             else:
                 self._resize_anim_timer = None
                 self._resize_animating = False
-                self._current_menu_w = target_w
-                self._current_menu_h = target_h
-                end_mx, end_my = self._compute_menu_pos(target_w, target_h)
-                self._menu_target_pos = (end_mx, end_my)
-                self.menu.geometry(f"{target_w}x{target_h}+{end_mx}+{end_my}")
+                self._show_title_text(active_view, fg_color=TEXT_MAIN)
                 self.menu.update_idletasks()
                 win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                if self._active_view == "browser" and self._menu_open and not self._menu_closing:
+                    self._browser_view.set_visible(True)
+                    self._start_browser_hover_watch()
+                elif self._active_view == "chat":
+                    self._scroll_chat_to_bottom()
 
-        _tick()
+        self._resize_anim_timer = self.root.after(10, _tick)
 
     def _animate_menu_transition(
         self,
@@ -3578,8 +3652,8 @@ class TaskbarWidget:
     ) -> None:
         """Silky wall-clock 60fps solid-background tab transition using quintic smootherstep easing.
 
-        Keeps window opacity locked at 1.0 so the popup background color never shifts or bleeds through.
-        Respects config.transition_duration_ms (0ms = instant).
+        Fades out outgoing elements, resizes a clean empty solid panel (zero widget reflows), then reveals
+        the incoming tab & fades its title back in. Keeps window opacity locked at 1.0 (no color shift).
         """
         self._cancel_resize_anim()
         if self._app_closing or not self._menu_open or self._menu_closing:
@@ -3619,9 +3693,10 @@ class TaskbarWidget:
 
         self._unpack_all_views()
         self._transition_canvas.pack(fill="both", expand=True)
-        self._draw_body_skeleton(prev_view, start_w, 0.90)
+        self._draw_body_skeleton(prev_view, start_w, 0.85)
 
         t0 = time.perf_counter()
+        cleared = {"done": False}
         revealed = {"done": False}
         last_geom = {"w": start_w}
 
@@ -3636,9 +3711,16 @@ class TaskbarWidget:
             if p < 0.22:
                 u = _smootherstep(p / 0.22)
                 self._show_title_skeleton(0.20 + 0.45 * u)
-                self._draw_body_skeleton(prev_view, start_w, max(0.10, 0.90 * (1.0 - 0.85 * u)))
-            elif p < 0.80:
-                u = (p - 0.22) / 0.58
+                self._draw_body_skeleton(prev_view, start_w, max(0.0, 0.85 * (1.0 - u)))
+            elif p < 0.78:
+                # Resize clean empty solid panel with ZERO canvas polygon redraws -> true 60fps glide
+                if not cleared["done"]:
+                    cleared["done"] = True
+                    try:
+                        self._transition_canvas.delete("all")
+                    except Exception:
+                        pass
+                u = (p - 0.22) / 0.56
                 ease = _smootherstep(u)
                 cur_w = int(round(start_w + (target_w - start_w) * ease))
                 self._current_menu_w = cur_w
@@ -3648,11 +3730,6 @@ class TaskbarWidget:
                     self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
                 shimmer = 0.55 + 0.45 * (1.0 - abs(2.0 * u - 1.0))
                 self._show_title_skeleton(shimmer)
-                if u <= 0.62:
-                    skel_a = 0.14 + 0.68 * _smootherstep(u / 0.62)
-                else:
-                    skel_a = max(0.0, 0.82 * (1.0 - _smootherstep((u - 0.62) / 0.38)))
-                self._draw_body_skeleton(target_view, cur_w, skel_a)
             else:
                 if not revealed["done"]:
                     revealed["done"] = True
@@ -3663,7 +3740,7 @@ class TaskbarWidget:
                     self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
                     self._pack_view_content(target_view)
                     self._show_title_text(target_view, fg_color=BG_HEADER)
-                u = _smootherstep((p - 0.80) / 0.20)
+                u = _smootherstep((p - 0.78) / 0.22)
                 try:
                     self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
                 except Exception:
