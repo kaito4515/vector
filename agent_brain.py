@@ -759,6 +759,63 @@ class LocalAgentBrain:
 
         return None
 
+    _LLM_ONLY_ACTIONS = {"research_topic", "write_with_me", "doc_qa"}
+    _LLM_ONLY_SLASH = {"/ask", "/llm", "/chat", "/search", "/research"}
+
+    def plan_python_only(self, user_input: str) -> Optional[tuple[List[ActionStep], str]]:
+        """Plan ONLY deterministic local Python / slash / plugin commands (zero LLM calls).
+
+        Used to execute fast Python commands concurrently even while the AI/LLM is thinking.
+        Returns (steps, source) if handled locally, or None if the request requires an LLM.
+        """
+        text = (user_input or "").strip()
+        if not text:
+            return None
+
+        # 1. Non-LLM slash commands
+        if text.startswith("/"):
+            cmd = text.split(None, 1)[0].lower()
+            if cmd in self._LLM_ONLY_SLASH:
+                return None
+            slash_res = self._handle_slash_command(text)
+            if slash_res is not None:
+                steps, src = slash_res
+                if steps and all(s.action not in self._LLM_ONLY_ACTIONS for s in steps):
+                    return steps, src
+            return None
+
+        # 2. Direct model / mode status query
+        if self._MODEL_STATUS_RE.search(text):
+            mode = self._effective_mode()
+            if mode == "hybrid":
+                msg = (
+                    f"I'm in Hybrid mode: the local Python engine runs all desktop commands, "
+                    f"and {self.config.llm_provider} ('{self.config.llm_model}') handles chat, writing, and document Q&A."
+                )
+            elif mode == "llm":
+                msg = (
+                    f"I'm in Full LLM mode using {self.config.llm_provider} "
+                    f"with model '{self.config.llm_model}' ({self.config.llm_url})."
+                )
+            else:
+                msg = (
+                    "I'm in Python Only mode (100% offline zero-parameter Python engine). "
+                    "Switch to Hybrid or Full LLM in Settings to use Ollama."
+                )
+            return [ActionStep("reply", {"message": msg}, "Model status")], "python-engine"
+
+        # 3. Deterministic rule-based Python commands (desktop, utility, math, plugin keywords, help)
+        rule_steps = self._plan_rule_based(text)
+        if not rule_steps:
+            return None
+        if any(s.action in self._LLM_ONLY_ACTIONS for s in rule_steps):
+            return None
+        is_desktop_action = any(s.action != "reply" for s in rule_steps)
+        is_help = len(rule_steps) == 1 and rule_steps[0].description == "Showing commands"
+        if is_desktop_action or is_help:
+            return rule_steps, "python-engine"
+        return None
+
     def plan(self, user_input: str) -> tuple[List[ActionStep], str]:
         """Return (steps, planner_source).
 

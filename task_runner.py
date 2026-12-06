@@ -145,6 +145,8 @@ class TaskRunner:
         self.on_plugins_changed = on_plugins_changed
 
         self._lock = threading.Lock()
+        self._py_exec_lock = threading.Lock()
+        self._py_cancel_events: List[threading.Event] = []
         self._task_id: int = 0
         self._cancel_event = threading.Event()
         self._worker: threading.Thread | None = None
@@ -161,7 +163,24 @@ class TaskRunner:
             command = "summarize"
         with self._lock:
             if self.is_busy:
-                self.on_log("Busy — wait for the current task or click Stop.", "warn")
+                # Allow instant Python / slash / plugin commands to run even while the AI is thinking!
+                if not attached_file:
+                    py_plan = self.brain.plan_python_only(command)
+                    if py_plan is not None:
+                        steps, source = py_plan
+                        py_cancel = threading.Event()
+                        self._py_cancel_events.append(py_cancel)
+                        threading.Thread(
+                            target=self._run_parallel_python_command,
+                            args=(command, steps, source, py_cancel),
+                            daemon=True,
+                            name="LocalAgentPythonSidecar",
+                        ).start()
+                        return True
+                self.on_log(
+                    "AI is still thinking — you can still run Python commands (e.g. /ss, /stats, /open, /py, or 'open notepad'), or click Stop.",
+                    "warn",
+                )
                 return False
             self._task_id += 1
             task_id = self._task_id
@@ -177,11 +196,37 @@ class TaskRunner:
             worker.start()
             return True
 
+    def _run_parallel_python_command(
+        self,
+        command: str,
+        steps: List[ActionStep],
+        source: str,
+        cancel_ev: threading.Event,
+    ) -> None:
+        """Execute a deterministic Python command alongside an active AI thinking task."""
+        self.on_log(f"> {command}", "user")
+        try:
+            with self._py_exec_lock:
+                for step in steps:
+                    if cancel_ev.is_set():
+                        break
+                    self._execute_step(step, cancel_ev=cancel_ev)
+        except Exception as exc:
+            if not cancel_ev.is_set():
+                self.on_log(f"Error: {exc}", "error")
+        finally:
+            with self._lock:
+                if cancel_ev in self._py_cancel_events:
+                    self._py_cancel_events.remove(cancel_ev)
+
     def cancel(self) -> None:
         with self._lock:
             was_busy = self.is_busy
             self._task_id += 1
             self._cancel_event.set()
+            for ev in self._py_cancel_events:
+                ev.set()
+            self._py_cancel_events.clear()
             self._worker = None
         if was_busy:
             self.cursor.mark_idle()

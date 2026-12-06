@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.13.1 | Updated: 2026-12-06
+                   Current Version: v0.14.0 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -456,9 +456,37 @@ overlay, and local Ollama LLM integration.
     rapid mid-transition reversal, and smooth close animations.
 
 
+[v0.14.0 — 2026-12-06] Concurrent Python Commands While AI Thinks, Skeleton Tab Transitions & UI Fixes
+  Added:
+  - Added LocalAgentBrain.plan_python_only() (agent_brain.py) and sidecar
+    execution in TaskRunner.submit() / _run_parallel_python_command()
+    (task_runner.py) so deterministic Python, slash, and plugin commands run
+    immediately even while an AI/LLM task is thinking, without interrupting or
+    cancelling the active AI response.
+  - Updated chat composer (taskbar_widget.py) so typing a command while
+    Working flips the Stop button into Send (empty input or clicking the
+    Working status pill still stops the AI immediately).
+  Improved:
+  - Upgraded tab transitions in taskbar_widget.py to a 3-phase flow: header
+    title turns into a pulsing rounded skeleton pill, outgoing elements fade
+    out before morphing cleanly on a rounded skeleton canvas (preventing ugly
+    stretching browser toolbar/divider lines), and incoming elements + the
+    real tab title fade smoothly in.
+  Fixed:
+  - Fixed header Working status pill pushing the Clear Chat button by giving
+    the status pill a fixed 66x20px container.
+  - Removed forced pinning when switching to the Browser tab and added a
+    lightweight cursor watcher (_start_browser_hover_watch) so moving the
+    pointer away from an unpinned Browser tab (including directly out of
+    WebView2) auto-hides the popup cleanly.
+  - Expanded test_animations.py with regression tests for skeleton transitions,
+    fixed header pill layout, Browser hover auto-hide, and concurrent Python
+    execution while the AI is thinking.
+
+
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 41/41 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+- 46/46 unit tests passing (test_web_scraper.py, test_nlp_research.py,
   test_llm_client.py, test_updater.py, test_browser_speedtest.py,
   test_security.py, test_plugins.py, test_animations.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.

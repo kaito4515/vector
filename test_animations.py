@@ -1,16 +1,21 @@
-"""Tests for smooth Chat <-> Browser popup transitions and dock appear/disappear animations."""
+"""Tests for smooth skeleton transitions, header layout, Browser auto-hide, dock animations,
+and running Python commands concurrently while the AI is thinking."""
 
 from __future__ import annotations
 
 import tempfile
+import threading
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from agent_brain import ActionStep, LocalAgentBrain
 from config import AgentConfig
 import local_store
 from local_store import LocalStore
+from task_runner import TaskRunner
 from taskbar_widget import TaskbarWidget
 import win32_utils
 
@@ -32,6 +37,8 @@ class AnimationTests(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.quit_called = False
+        self.submitted: list[tuple[str, str | None]] = []
+        self.cancel_count = 0
 
         # Stub WebView2 startup so tests never launch or lock the live Chromium profile
         self._patch_wv = patch("browser_app.EmbeddedChromiumView.ensure_started", return_value=None)
@@ -41,11 +48,18 @@ class AnimationTests(unittest.TestCase):
             root=self.root,
             config=self.config,
             store=self.store,
-            on_submit=lambda _c, _a: True,
-            on_cancel=lambda: None,
+            on_submit=self._on_submit,
+            on_cancel=self._on_cancel,
             on_config_changed=lambda: None,
             on_quit=self._mark_quit,
         )
+
+    def _on_submit(self, cmd: str, attached: str | None) -> bool:
+        self.submitted.append((cmd, attached))
+        return True
+
+    def _on_cancel(self) -> None:
+        self.cancel_count += 1
 
     def _mark_quit(self) -> None:
         self.quit_called = True
@@ -70,6 +84,15 @@ class AnimationTests(unittest.TestCase):
         while not done["flag"]:
             self.root.update()
 
+    def _wait_until(self, predicate, timeout_ms: int = 1200) -> bool:
+        deadline = time.time() + (timeout_ms / 1000.0)
+        while time.time() < deadline:
+            self.root.update()
+            if predicate():
+                return True
+            time.sleep(0.01)
+        return bool(predicate())
+
     def test_win32_set_window_alpha_with_colorkey(self) -> None:
         hwnd = int(self.widget.dock.winfo_id())
         win32_utils.set_window_alpha(hwnd, 0.5, transparent_rgb=(1, 2, 3))
@@ -77,48 +100,54 @@ class AnimationTests(unittest.TestCase):
         self.assertTrue(hwnd > 0)
 
     def test_dock_startup_appear_animation_reaches_full_opacity(self) -> None:
-        # Immediately after init, dock starts fading in smoothly
         self.assertTrue(self.widget._dock_animating)
         self.assertLess(self.widget._dock_alpha, 1.0)
         self._pump_ms(380)
         self.assertFalse(self.widget._dock_animating)
         self.assertAlmostEqual(self.widget._dock_alpha, 1.0, places=2)
 
-    def test_chat_to_browser_and_back_smooth_width_transition(self) -> None:
+    def test_chat_to_browser_skeleton_title_and_clean_morph(self) -> None:
         self._pump_ms(320)
         self.widget.open_menu(pin=True)
         self._pump_ms(260)
         self.assertTrue(self.widget._menu_open)
         self.assertEqual(self.widget._current_menu_w, self.widget.MENU_W_DEFAULT)
 
-        # Record right-edge anchor before morphing to Browser
         mx_chat, _ = self.widget._compute_menu_pos(self.widget.MENU_W_DEFAULT)
         right_edge = mx_chat + self.widget.MENU_W_DEFAULT
 
-        # Transition Chat -> Browser
+        # Transition Chat -> Browser: title becomes skeleton, Browser view stays unpacked during morph
         self.widget._switch_view("browser")
         self.assertTrue(self.widget._resize_animating)
-        # Mid-transition width should strictly be between default and browser widths
-        self._pump_ms(65)
+        self.assertTrue(self.widget._title_skeleton_active)
+
+        # Mid-morph (during Phase 2): width is expanding and Browser toolbar is NOT exposed yet
+        self.assertTrue(self._wait_until(lambda: self.widget._current_menu_w > self.widget.MENU_W_DEFAULT, 800))
         mid_w = self.widget._current_menu_w
         self.assertGreater(mid_w, self.widget.MENU_W_DEFAULT)
         self.assertLessEqual(mid_w, self.widget.MENU_W_BROWSER)
+        self.assertFalse(self.widget._browser_view._visible)
 
-        # Finish transition
-        self._pump_ms(240)
+        # Finish transition (Phase 3 completes)
+        self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
         self.assertFalse(self.widget._resize_animating)
+        self.assertFalse(self.widget._title_skeleton_active)
+        self.assertEqual(self.widget._title_lbl.cget("text"), "Browser")
         self.assertEqual(self.widget._current_menu_w, self.widget.MENU_W_BROWSER)
         self.assertEqual(self.widget._active_view, "browser")
         self.assertTrue(self.widget._browser_view._visible)
         mx_browser, _ = self.widget._compute_menu_pos(self.widget.MENU_W_BROWSER)
         self.assertEqual(mx_browser + self.widget.MENU_W_BROWSER, right_edge)
 
-        # Transition Browser -> Chat
+        # Transition Browser -> Chat: WebView2 hides immediately & title skeleton shows during morph
         self.widget._switch_view("chat")
         self.assertFalse(self.widget._browser_view._visible)
+        self.assertTrue(self.widget._title_skeleton_active)
         self.assertTrue(self.widget._resize_animating)
-        self._pump_ms(280)
+        self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
         self.assertFalse(self.widget._resize_animating)
+        self.assertFalse(self.widget._title_skeleton_active)
+        self.assertEqual(self.widget._title_lbl.cget("text"), "Vector")
         self.assertEqual(self.widget._current_menu_w, self.widget.MENU_W_DEFAULT)
         self.assertEqual(self.widget._active_view, "chat")
         self.assertAlmostEqual(self.widget._menu_alpha, 1.0, places=2)
@@ -128,14 +157,71 @@ class AnimationTests(unittest.TestCase):
         self.widget.open_menu(pin=True)
         self._pump_ms(260)
         self.widget._switch_view("browser")
-        self._pump_ms(55)
+        self._pump_ms(110)
         # Reverse immediately mid-flight back to Chat
         self.widget._switch_view("chat")
-        self._pump_ms(280)
+        self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
         self.assertEqual(self.widget._active_view, "chat")
+        self.assertFalse(self.widget._title_skeleton_active)
+        self.assertEqual(self.widget._title_lbl.cget("text"), "Vector")
         self.assertEqual(self.widget._current_menu_w, self.widget.MENU_W_DEFAULT)
         self.assertFalse(self.widget._browser_view._visible)
         self.assertFalse(self.widget._resize_animating)
+
+    def test_working_pill_fixed_width_does_not_push_clear_chat_button(self) -> None:
+        self._pump_ms(320)
+        self.widget.open_menu(pin=True)
+        self._pump_ms(260)
+        self.root.update_idletasks()
+        x_idle = self.widget._clear_chat_btn.winfo_x()
+        w_pill_idle = self.widget._status_pill.winfo_width()
+
+        self.widget._set_state_ui("working")
+        self.root.update_idletasks()
+        x_working = self.widget._clear_chat_btn.winfo_x()
+        w_pill_working = self.widget._status_pill.winfo_width()
+
+        self.assertEqual(w_pill_idle, w_pill_working)
+        self.assertEqual(x_idle, x_working)
+
+    def test_browser_tab_does_not_force_pin_and_hides_when_not_hovered(self) -> None:
+        self._pump_ms(320)
+        # Open via hover (unpinned)
+        self.widget.open_menu(pin=False)
+        self._pump_ms(260)
+        self.assertFalse(self.widget._pinned)
+
+        self.widget._switch_view("browser")
+        self._pump_ms(450)
+        self.assertEqual(self.widget._active_view, "browser")
+        self.assertFalse(self.widget._pinned)
+
+        # Simulate pointer far away from both popup and dock -> hover watcher closes popup
+        with patch("win32_utils.get_real_cursor_pos", return_value=(0, 0)):
+            self._pump_ms(max(650, int(self.config.hover_close_delay_ms) + 450))
+        self.assertFalse(self.widget._menu_open)
+
+    def test_composer_allows_submitting_command_while_working(self) -> None:
+        self._pump_ms(320)
+        self.widget.open_menu(pin=True)
+        self._pump_ms(240)
+        self.widget._set_state_ui("working")
+
+        # Empty input + submit while working -> cancels active AI task
+        self.widget._handle_submit()
+        self.assertEqual(self.cancel_count, 1)
+        self.assertEqual(self.submitted, [])
+
+        # Typed Python command while working -> submits instead of cancelling
+        self.widget._clear_placeholder()
+        self.widget._input_text.insert("1.0", "/py 6 * 7")
+        self.widget._refresh_send_btn()
+        self.assertEqual(self.widget._send_btn._icon, "send")
+        self.widget._handle_submit()
+        self.assertEqual(self.cancel_count, 1)
+        self.assertEqual(self.submitted, [("/py 6 * 7", None)])
+        # After submitting, empty input reverts button back to Stop while still working
+        self.assertEqual(self.widget._send_btn._icon, "stop")
 
     def test_smooth_close_disappear_animation_invokes_callback(self) -> None:
         self._pump_ms(320)
@@ -147,6 +233,92 @@ class AnimationTests(unittest.TestCase):
         self.assertFalse(finished["called"])
         self._pump_ms(320)
         self.assertTrue(finished["called"])
+
+
+class ConcurrentPythonCommandsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp_dir = Path(self._tmp.name)
+        self._store_patches = [
+            patch.object(local_store, "NOTES_PATH", tmp_dir / "notes.json"),
+            patch.object(local_store, "REMINDERS_PATH", tmp_dir / "reminders.json"),
+            patch.object(local_store, "CLIPBOARD_PATH", tmp_dir / "clipboard_history.json"),
+            patch.object(local_store, "CHAT_HISTORY_PATH", tmp_dir / "chat_history.json"),
+        ]
+        for p in self._store_patches:
+            p.start()
+        self.config = AgentConfig(ai_mode="hybrid")
+        self.store = LocalStore()
+        self.brain = LocalAgentBrain(self.config)
+
+    def tearDown(self) -> None:
+        for p in self._store_patches:
+            p.stop()
+        self._tmp.cleanup()
+
+    def test_plan_python_only_separates_python_from_llm(self) -> None:
+        self.assertIsNotNone(self.brain.plan_python_only("/py 2 + 2"))
+        self.assertIsNotNone(self.brain.plan_python_only("/stats"))
+        self.assertIsNotNone(self.brain.plan_python_only("open notepad"))
+        self.assertIsNotNone(self.brain.plan_python_only("calculate 12 * 12"))
+        # LLM-only prompts return None
+        self.assertIsNone(self.brain.plan_python_only("/ask tell me a poem"))
+        self.assertIsNone(self.brain.plan_python_only("/search latest gpu benchmarks"))
+        self.assertIsNone(self.brain.plan_python_only("explain quantum entanglement in detail"))
+
+    def test_python_command_executes_while_ai_is_thinking(self) -> None:
+        ai_release = threading.Event()
+        ai_started = threading.Event()
+        logs: list[tuple[str, str]] = []
+        states: list[str] = []
+
+        orig_plan = self.brain.plan
+
+        def slow_plan(cmd: str):
+            if cmd == "explain gravity":
+                ai_started.set()
+                ai_release.wait(timeout=3.0)
+                return [ActionStep("reply", {"message": "Gravity pulls masses together."}, "Replying")], "ollama-chat"
+            return orig_plan(cmd)
+
+        cursor = MagicMock()
+        runner = TaskRunner(
+            brain=self.brain,
+            cursor=cursor,
+            store=self.store,
+            on_log=lambda m, t="agent": logs.append((m, t)),
+            on_state=lambda s: states.append(s),
+            on_notify=lambda _t, _m: None,
+            on_reminders_changed=lambda: None,
+            on_clear_chat=lambda: None,
+        )
+
+        with patch.object(self.brain, "plan", side_effect=slow_plan):
+            self.assertTrue(runner.submit("explain gravity"))
+            self.assertTrue(ai_started.wait(timeout=1.0))
+            self.assertTrue(runner.is_busy)
+
+            # While AI is blocked thinking, a Python command executes immediately!
+            self.assertTrue(runner.submit("calculate 6 * 7"))
+            deadline = time.time() + 1.5
+            while time.time() < deadline:
+                if any("42" in m for m, _t in logs):
+                    break
+                time.sleep(0.02)
+            self.assertTrue(any("42" in m for m, _t in logs), f"Expected 42 in logs, got {logs}")
+            # AI task is STILL running and has NOT been cancelled or marked idle!
+            self.assertTrue(runner.is_busy)
+
+            # Another LLM-only prompt while AI is thinking is politely rejected
+            self.assertFalse(runner.submit("/ask write a haiku"))
+
+            # Now release AI task -> finishes cleanly
+            ai_release.set()
+            deadline = time.time() + 1.5
+            while time.time() < deadline and runner.is_busy:
+                time.sleep(0.02)
+            self.assertFalse(runner.is_busy)
+            self.assertTrue(any("Gravity pulls masses together." in m for m, _t in logs))
 
 
 if __name__ == "__main__":

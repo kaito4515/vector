@@ -92,6 +92,19 @@ WELCOME_GREETINGS = [
 ]
 
 
+def _lerp_hex(c1: str, c2: str, t: float) -> str:
+    """Linearly interpolate between two #RRGGBB hex colors (t in 0.0..1.0)."""
+    t = max(0.0, min(1.0, float(t)))
+    s1 = c1.lstrip("#")
+    s2 = c2.lstrip("#")
+    if len(s1) != 6 or len(s2) != 6:
+        return c2 if t >= 0.5 else c1
+    r = int(round(int(s1[0:2], 16) + (int(s2[0:2], 16) - int(s1[0:2], 16)) * t))
+    g = int(round(int(s1[2:4], 16) + (int(s2[2:4], 16) - int(s1[2:4], 16)) * t))
+    b = int(round(int(s1[4:6], 16) + (int(s2[4:6], 16) - int(s1[4:6], 16)) * t))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
 def _draw_rounded_rect(
     canvas: tk.Canvas,
     x1: float,
@@ -905,6 +918,7 @@ class TaskbarWidget:
         self._menu_alpha: float = 1.0
         self._resize_anim_timer: Optional[str] = None
         self._resize_animating: bool = False
+        self._title_skeleton_active: bool = False
         self._dock_alpha: float = 0.0
         self._dock_anim_timer: Optional[str] = None
         self._dock_animating: bool = False
@@ -920,6 +934,7 @@ class TaskbarWidget:
 
         self._open_timer: Optional[str] = None
         self._close_timer: Optional[str] = None
+        self._browser_hover_timer: Optional[str] = None
         self._pulse_timer: Optional[str] = None
         self._pulse_phase: bool = False
         self._rgb_timer: Optional[str] = None
@@ -1097,7 +1112,7 @@ class TaskbarWidget:
         header.pack_propagate(False)
 
         left_h = tk.Frame(header, bg=BG_HEADER)
-        left_h.pack(side="left", padx=(14, 4), pady=10)
+        left_h.pack(side="left", padx=(10, 2), pady=10)
 
         self._title_lbl = tk.Label(
             left_h,
@@ -1108,10 +1123,30 @@ class TaskbarWidget:
         )
         self._title_lbl.pack(side="left")
 
-        self._status_pill = tk.Frame(left_h, bg=BG_CARD, padx=8, pady=2)
-        self._status_pill.pack(side="left", padx=(8, 0))
+        # Sleek rounded skeleton placeholder shown in place of the tab title during view transitions
+        self._title_skeleton = tk.Canvas(
+            left_h,
+            width=64,
+            height=18,
+            bg=BG_HEADER,
+            highlightthickness=0,
+            bd=0,
+        )
+        self._title_skel_bg = _draw_rounded_rect(
+            self._title_skeleton, 1, 2, 63, 16, r=7, fill=BG_CARD, outline=""
+        )
+        self._title_skel_bar = _draw_rounded_rect(
+            self._title_skeleton, 9, 6, 42, 12, r=3, fill=BG_CARD_HOVER, outline=""
+        )
+
+        # Fixed-width status pill so 'Idle' <-> 'Working' never shifts or pushes header buttons
+        self._status_pill = tk.Frame(left_h, bg=BG_CARD, width=66, height=20)
+        self._status_pill.pack(side="left", padx=(6, 0))
+        self._status_pill.pack_propagate(False)
+        status_inner = tk.Frame(self._status_pill, bg=BG_CARD)
+        status_inner.place(relx=0.5, rely=0.5, anchor="center")
         self._status_dot_lbl = tk.Label(
-            self._status_pill,
+            status_inner,
             text="●",
             fg=self._accent,
             bg=BG_CARD,
@@ -1119,13 +1154,15 @@ class TaskbarWidget:
         )
         self._status_dot_lbl.pack(side="left", padx=(0, 3))
         self._status_text_lbl = tk.Label(
-            self._status_pill,
+            status_inner,
             text="Idle",
             fg=TEXT_MAIN,
             bg=BG_CARD,
             font=("Segoe UI Semibold", 8),
         )
         self._status_text_lbl.pack(side="left")
+        for _w in (self._status_pill, status_inner, self._status_dot_lbl, self._status_text_lbl):
+            _w.bind("<Button-1>", self._on_status_pill_click)
 
         txt_mode = self.config.use_text_labels
 
@@ -1190,6 +1227,8 @@ class TaskbarWidget:
         # Body stack
         self._body = tk.Frame(self._container, bg=BG_PANEL)
         self._body.pack(side="top", fill="both", expand=True)
+
+        self._transition_canvas = tk.Canvas(self._body, bg=BG_PANEL, highlightthickness=0, bd=0)
 
         self._chat_view = tk.Frame(self._body, bg=BG_PANEL)
         self._settings_view = tk.Frame(self._body, bg=BG_PANEL)
@@ -3019,8 +3058,19 @@ class TaskbarWidget:
                 self._composer_canvas.itemconfigure(self._composer_bg, outline=accent)
         except Exception:
             pass
-        if self._state != "working":
-            self._send_btn.set_colors(accent, accent_mid, btn_fg, btn_fg)
+        if hasattr(self, "_title_skeleton"):
+            try:
+                self._title_skeleton.configure(bg=BG_HEADER)
+                self._title_skeleton.itemconfigure(self._title_skel_bg, fill=BG_CARD)
+                self._title_skeleton.itemconfigure(self._title_skel_bar, fill=BG_CARD_HOVER)
+            except Exception:
+                pass
+        if hasattr(self, "_transition_canvas"):
+            try:
+                self._transition_canvas.configure(bg=BG_PANEL)
+            except Exception:
+                pass
+        self._refresh_send_btn()
 
         # Save button, Add reminder button, toggle switches, scrollbars, and selected color swatch ring
         self._save_btn.set_colors(accent, accent_mid, btn_fg)
@@ -3077,7 +3127,7 @@ class TaskbarWidget:
         if txt_mode:
             self._status_pill.pack_forget()
         elif not self._status_pill.winfo_manager():
-            self._status_pill.pack(side="left", padx=(8, 0))
+            self._status_pill.pack(side="left", padx=(6, 0))
 
         # Adjust composer input position when Attach/Send switch between icon & text width
         cw = max(140, self._composer_canvas.winfo_width())
@@ -3118,7 +3168,120 @@ class TaskbarWidget:
                 btn.set_colors(BG_HEADER, BG_CARD, TEXT_MUTED, TEXT_MAIN)
                 btn.set_active(False)
 
-    def _cancel_resize_anim(self) -> None:
+    _VIEW_TITLES = {
+        "browser": "Browser",
+        "settings": "Settings",
+        "reminders": "Reminders",
+        "clipboard": "Clipboard",
+        "chat": "Vector",
+    }
+
+    def _show_title_skeleton(self, shimmer: float = 0.0) -> None:
+        """Replace the header tab title with a soft pulsing rounded skeleton pill."""
+        self._title_skeleton_active = True
+        try:
+            self._title_lbl.pack_forget()
+            self._title_skeleton.configure(bg=BG_HEADER)
+            bg_col = _lerp_hex(BG_CARD, BG_CARD_HOVER, shimmer * 0.65)
+            bar_col = _lerp_hex(BG_CARD_HOVER, BORDER_SUBTLE, 0.35 + shimmer * 0.45)
+            self._title_skeleton.itemconfigure(self._title_skel_bg, fill=bg_col)
+            self._title_skeleton.itemconfigure(self._title_skel_bar, fill=bar_col)
+            if not self._title_skeleton.winfo_ismapped():
+                if self._status_pill.winfo_manager():
+                    self._title_skeleton.pack(side="left", before=self._status_pill)
+                else:
+                    self._title_skeleton.pack(side="left")
+        except Exception:
+            pass
+
+    def _show_title_text(self, view_name: str) -> None:
+        """Restore the crisp tab title label in the header."""
+        self._title_skeleton_active = False
+        try:
+            self._title_skeleton.pack_forget()
+            self._title_lbl.configure(text=self._VIEW_TITLES.get(view_name, "Vector"))
+            if not self._title_lbl.winfo_ismapped():
+                if self._status_pill.winfo_manager():
+                    self._title_lbl.pack(side="left", before=self._status_pill)
+                else:
+                    self._title_lbl.pack(side="left")
+        except Exception:
+            pass
+
+    def _draw_body_skeleton(self, view_name: str, width: int, intensity: float) -> None:
+        """Draw clean, minimalist rounded skeleton placeholders with zero harsh divider lines."""
+        cv = self._transition_canvas
+        try:
+            cv.configure(bg=BG_PANEL)
+            cv.delete("all")
+            w = max(240, int(width))
+            h = max(280, int(self.menu_h) - 52)
+            a = max(0.0, min(1.0, float(intensity)))
+            if a <= 0.02:
+                return
+            card_col = _lerp_hex(BG_PANEL, BG_CARD, a)
+            hi_col = _lerp_hex(BG_PANEL, BG_CARD_HOVER, a)
+
+            if view_name == "browser":
+                # Rounded address-bar pill + clean rounded page surface skeleton
+                _draw_rounded_rect(cv, 14, 12, w - 14, 40, r=10, fill=card_col, outline="")
+                _draw_rounded_rect(cv, 14, 54, w - 14, h - 16, r=14, fill=card_col, outline="")
+                _draw_rounded_rect(cv, 34, 86, int(w * 0.56), 102, r=7, fill=hi_col, outline="")
+                _draw_rounded_rect(cv, 34, 114, w - 34, 128, r=6, fill=hi_col, outline="")
+                _draw_rounded_rect(cv, 34, 138, int(w * 0.72), 152, r=6, fill=hi_col, outline="")
+            elif view_name == "chat":
+                # Soft rounded bubble skeletons + rounded composer pill
+                _draw_rounded_rect(cv, 16, 22, int(w * 0.66), 66, r=14, fill=card_col, outline="")
+                _draw_rounded_rect(cv, int(w * 0.38), 80, w - 16, 116, r=14, fill=hi_col, outline="")
+                _draw_rounded_rect(cv, 16, 130, int(w * 0.74), 184, r=14, fill=card_col, outline="")
+                _draw_rounded_rect(cv, 14, h - 68, w - 14, h - 14, r=18, fill=card_col, outline="")
+            else:
+                # Stacked rounded card skeletons (Settings / Reminders / Clipboard)
+                for idx in range(3):
+                    y1 = 16 + idx * 96
+                    y2 = min(h - 16, y1 + 82)
+                    if y2 - y1 < 30:
+                        break
+                    _draw_rounded_rect(cv, 14, y1, w - 14, y2, r=12, fill=card_col, outline="")
+                    _draw_rounded_rect(cv, 28, y1 + 18, int(w * 0.52), y1 + 31, r=6, fill=hi_col, outline="")
+                    _draw_rounded_rect(cv, 28, y1 + 42, w - 28, y1 + 54, r=5, fill=hi_col, outline="")
+        except Exception:
+            pass
+
+    def _unpack_all_views(self) -> None:
+        for v in (
+            self._chat_view,
+            self._browser_view,
+            self._settings_view,
+            self._reminders_view,
+            self._clipboard_view,
+            self._transition_canvas,
+        ):
+            try:
+                v.pack_forget()
+            except Exception:
+                pass
+
+    def _pack_view_content(self, target: str) -> None:
+        self._unpack_all_views()
+        if target == "browser":
+            self._browser_view.pack(fill="both", expand=True)
+            self._browser_view.ensure_started()
+        elif target == "settings":
+            self._settings_view.pack(fill="both", expand=True)
+            self._settings_canvas.yview_moveto(0.0)
+        elif target == "reminders":
+            self._refresh_reminders_ui()
+            self._reminders_view.pack(fill="both", expand=True)
+            self._rem_canvas.yview_moveto(0.0)
+        elif target == "clipboard":
+            self._refresh_clipboard_ui()
+            self._clipboard_view.pack(fill="both", expand=True)
+            self._clip_canvas.yview_moveto(0.0)
+        else:
+            self._chat_view.pack(fill="both", expand=True)
+
+    def _cancel_resize_anim(self, restore_title: bool = False) -> None:
         if self._resize_anim_timer is not None:
             try:
                 self.root.after_cancel(self._resize_anim_timer)
@@ -3126,86 +3289,126 @@ class TaskbarWidget:
                 pass
             self._resize_anim_timer = None
         self._resize_animating = False
+        if restore_title and self._title_skeleton_active:
+            self._show_title_text(self._active_view)
 
-    def _animate_menu_transition(self, start_w: int, target_w: int, target_view: str) -> None:
-        """Smoothly morph popup width (right-edge anchored) and softly cross-fade view swaps."""
+    def _animate_menu_transition(
+        self,
+        prev_view: str,
+        target_view: str,
+        start_w: int,
+        target_w: int,
+    ) -> None:
+        """3-phase tab transition: skeleton title + fade out -> smooth clean morph -> fade in + title."""
         self._cancel_resize_anim()
         if self._app_closing or not self._menu_open or self._menu_closing:
             return
 
-        if start_w != target_w:
-            self._resize_animating = True
-            total_steps = 14
-            base_alpha = 0.88
+        self._resize_animating = True
+        self._show_title_skeleton(0.25)
 
-            def _step_resize(step: int = 1) -> None:
-                if self._app_closing or not self._menu_open or self._menu_closing:
-                    self._resize_anim_timer = None
-                    self._resize_animating = False
-                    return
-                t = step / total_steps
-                ease = 1.0 - (1.0 - t) ** 3
-                cur_w = int(round(start_w + (target_w - start_w) * ease))
-                self._current_menu_w = cur_w
-                cur_mx, cur_my = self._compute_menu_pos(cur_w)
-                self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
-                fade_t = min(1.0, step / 6.0)
-                self._menu_alpha = base_alpha + (1.0 - base_alpha) * fade_t
+        # If leaving Browser, immediately cover with clean skeleton so bare toolbar/divider lines never flash
+        leaving_browser = prev_view == "browser"
+        if leaving_browser:
+            self._unpack_all_views()
+            self._transition_canvas.pack(fill="both", expand=True)
+            self._draw_body_skeleton("browser", start_w, 0.90)
+
+        # Start Chromium lazily in background if heading to Browser (kept unpacked until Phase 3!)
+        if target_view == "browser":
+            self._browser_view.ensure_started()
+
+        start_alpha = max(0.65, float(self._menu_alpha))
+        dip_alpha = 0.62
+        fade_out_steps = 4
+        morph_steps = 9 if start_w != target_w else 2
+        fade_in_steps = 5
+
+        def _phase3_fade_in(step: int = 1) -> None:
+            if self._app_closing or not self._menu_open or self._menu_closing:
+                self._resize_anim_timer = None
+                self._resize_animating = False
+                return
+            t = step / fade_in_steps
+            ease = 1.0 - (1.0 - t) ** 3
+            self._menu_alpha = min(1.0, dip_alpha + (1.0 - dip_alpha) * ease)
+            try:
+                self.menu.attributes("-alpha", self._menu_alpha)
+            except Exception:
+                pass
+            if step < fade_in_steps:
+                self._resize_anim_timer = self.root.after(14, lambda: _phase3_fade_in(step + 1))
+            else:
+                self._resize_anim_timer = None
+                self._resize_animating = False
+                self._menu_alpha = 1.0
                 try:
-                    self.menu.attributes("-alpha", self._menu_alpha)
+                    self.menu.attributes("-alpha", 1.0)
                 except Exception:
                     pass
-                if step < total_steps:
-                    self._resize_anim_timer = self.root.after(14, lambda: _step_resize(step + 1))
-                else:
-                    self._resize_anim_timer = None
-                    self._resize_animating = False
-                    self._current_menu_w = target_w
-                    end_mx, end_my = self._compute_menu_pos(target_w)
-                    self._menu_target_pos = (end_mx, end_my)
-                    self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
-                    self._menu_alpha = 1.0
-                    try:
-                        self.menu.attributes("-alpha", 1.0)
-                    except Exception:
-                        pass
-                    self.menu.update_idletasks()
-                    win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
-                    if self._active_view == "browser" and self._menu_open and not self._menu_closing:
-                        self._browser_view.set_visible(True)
-                    elif self._active_view == "chat":
-                        self._scroll_chat_to_bottom()
+                self.menu.update_idletasks()
+                win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                if self._active_view == "browser" and self._menu_open and not self._menu_closing:
+                    self._browser_view.set_visible(True)
+                    self._start_browser_hover_watch()
+                elif self._active_view == "chat":
+                    self._scroll_chat_to_bottom()
 
-            _step_resize(1)
-        else:
-            # Subtle micro-fade for same-width tab changes so all view transitions feel cohesive
-            total_steps = 6
-            base_alpha = 0.90
+        def _phase2_morph(step: int = 1) -> None:
+            if self._app_closing or not self._menu_open or self._menu_closing:
+                self._resize_anim_timer = None
+                self._resize_animating = False
+                return
+            t = step / morph_steps
+            ease = 1.0 - (1.0 - t) ** 3
+            cur_w = int(round(start_w + (target_w - start_w) * ease))
+            self._current_menu_w = cur_w
+            cur_mx, cur_my = self._compute_menu_pos(cur_w)
+            self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
 
-            def _step_fade(step: int = 1) -> None:
-                if self._app_closing or not self._menu_open or self._menu_closing:
-                    self._resize_anim_timer = None
-                    return
-                t = step / total_steps
-                ease = 1.0 - (1.0 - t) ** 2
-                self._menu_alpha = base_alpha + (1.0 - base_alpha) * ease
-                try:
-                    self.menu.attributes("-alpha", self._menu_alpha)
-                except Exception:
-                    pass
-                if step < total_steps:
-                    self._resize_anim_timer = self.root.after(13, lambda: _step_fade(step + 1))
-                else:
-                    self._resize_anim_timer = None
-                    self._menu_alpha = 1.0
-                    try:
-                        self.menu.attributes("-alpha", 1.0)
-                    except Exception:
-                        pass
-                    if target_view == "chat" and self._active_view == "chat":
-                        self._scroll_chat_to_bottom()
+            # Soft shimmer on title skeleton + gentle fade-out of body skeleton near the end
+            shimmer = 0.5 + 0.5 * (1.0 - abs(2.0 * t - 1.0))
+            self._show_title_skeleton(shimmer)
+            skel_intensity = max(0.0, 1.0 - max(0.0, (t - 0.65) / 0.35)) * 0.85
+            self._draw_body_skeleton(target_view, cur_w, skel_intensity)
 
-            _step_fade(1)
+            if step < morph_steps:
+                self._resize_anim_timer = self.root.after(14, lambda: _phase2_morph(step + 1))
+            else:
+                # Snap exact destination geometry BEFORE packing real incoming widgets (zero stretching!)
+                self._current_menu_w = target_w
+                end_mx, end_my = self._compute_menu_pos(target_w)
+                self._menu_target_pos = (end_mx, end_my)
+                self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
+                self._pack_view_content(target_view)
+                self._show_title_text(target_view)
+                self._resize_anim_timer = self.root.after(14, lambda: _phase3_fade_in(1))
+
+        def _phase1_fade_out(step: int = 1) -> None:
+            if self._app_closing or not self._menu_open or self._menu_closing:
+                self._resize_anim_timer = None
+                self._resize_animating = False
+                return
+            t = step / fade_out_steps
+            ease = t * t
+            self._menu_alpha = max(dip_alpha, start_alpha - (start_alpha - dip_alpha) * ease)
+            try:
+                self.menu.attributes("-alpha", self._menu_alpha)
+            except Exception:
+                pass
+            self._show_title_skeleton(0.25 + 0.5 * t)
+            if leaving_browser:
+                self._draw_body_skeleton("browser", start_w, 0.90 * (1.0 - 0.35 * t))
+            if step < fade_out_steps:
+                self._resize_anim_timer = self.root.after(14, lambda: _phase1_fade_out(step + 1))
+            else:
+                # Outgoing elements have faded out -> replace body with clean target skeleton before morphing
+                self._unpack_all_views()
+                self._transition_canvas.pack(fill="both", expand=True)
+                self._draw_body_skeleton(target_view, start_w, 0.85)
+                self._resize_anim_timer = self.root.after(14, lambda: _phase2_morph(1))
+
+        _phase1_fade_out(1)
 
     def _switch_view(self, target: str) -> None:
         if self._app_closing:
@@ -3221,47 +3424,25 @@ class TaskbarWidget:
                 self._browser_view.set_visible(True)
             return
 
+        prev_view = self._active_view
         self._hide_slash_popup()
+        self._stop_browser_hover_watch()
         self._cancel_resize_anim()
         if hasattr(self, "_browser_view"):
             self._browser_view.set_visible(False)
-        for v in (self._chat_view, self._browser_view, self._settings_view, self._reminders_view, self._clipboard_view):
-            v.pack_forget()
 
         self._active_view = target
         self._editing_rem_id = None
         self.MENU_W = desired_w
-
-        if target == "browser":
-            self._pinned = True
-            self._browser_view.pack(fill="both", expand=True)
-            self._title_lbl.configure(text="Browser")
-            self._browser_view.ensure_started()
-        elif target == "settings":
-            self._settings_view.pack(fill="both", expand=True)
-            self._settings_canvas.yview_moveto(0.0)
-            self._title_lbl.configure(text="Settings")
-        elif target == "reminders":
-            self._refresh_reminders_ui()
-            self._reminders_view.pack(fill="both", expand=True)
-            self._rem_canvas.yview_moveto(0.0)
-            self._title_lbl.configure(text="Reminders")
-        elif target == "clipboard":
-            self._refresh_clipboard_ui()
-            self._clipboard_view.pack(fill="both", expand=True)
-            self._clip_canvas.yview_moveto(0.0)
-            self._title_lbl.configure(text="Clipboard")
-        else:
-            self._chat_view.pack(fill="both", expand=True)
-            self._title_lbl.configure(text="Vector")
-
         self._update_nav_tabs()
         self._menu_target_pos = self._compute_menu_pos(desired_w)
 
         if self._menu_open and not self._menu_closing and not self._menu_animating:
-            self._animate_menu_transition(self._current_menu_w, desired_w, target)
+            self._animate_menu_transition(prev_view, target, self._current_menu_w, desired_w)
         else:
             self._current_menu_w = desired_w
+            self._pack_view_content(target)
+            self._show_title_text(target)
             if not self._menu_animating:
                 mx, my = self._menu_target_pos
                 self.menu.geometry(f"{desired_w}x{self.menu_h}+{mx}+{my}")
@@ -3271,9 +3452,8 @@ class TaskbarWidget:
         def _ui() -> None:
             if not self._menu_open or self._menu_closing:
                 self._switch_view("browser")
-                self.open_menu(pin=True)
+                self.open_menu(pin=False)
             else:
-                self._pinned = True
                 self._switch_view("browser")
             if target:
                 self._browser_view.navigate(target)
@@ -3281,6 +3461,42 @@ class TaskbarWidget:
             self.root.after(0, _ui)
         except Exception:
             pass
+
+    def _stop_browser_hover_watch(self) -> None:
+        if self._browser_hover_timer is not None:
+            try:
+                self.root.after_cancel(self._browser_hover_timer)
+            except Exception:
+                pass
+            self._browser_hover_timer = None
+
+    def _start_browser_hover_watch(self) -> None:
+        """Watch real cursor position while on Browser tab so leaving WebView2 auto-hides cleanly."""
+        self._stop_browser_hover_watch()
+        if self._app_closing or not self._menu_open or self._menu_closing or self._pinned or self._active_view != "browser":
+            return
+
+        def _watch() -> None:
+            self._browser_hover_timer = None
+            if self._app_closing or not self._menu_open or self._menu_closing or self._pinned or self._active_view != "browser":
+                return
+            px, py = win32_utils.get_real_cursor_pos()
+            inside = self._point_in_window(self.dock, px, py) or self._point_in_window(self.menu, px, py)
+            if not inside:
+                if self._close_timer is None:
+                    self._close_timer = self.root.after(
+                        max(160, int(self.config.hover_close_delay_ms)),
+                        self._check_pointer_and_close,
+                    )
+            elif self._close_timer is not None:
+                try:
+                    self.root.after_cancel(self._close_timer)
+                except Exception:
+                    pass
+                self._close_timer = None
+            self._browser_hover_timer = self.root.after(200, _watch)
+
+        self._browser_hover_timer = self.root.after(200, _watch)
 
     def close_browser(self) -> None:
         """Cleanly dispose embedded Chromium WebView2 resources and pending timers on shutdown."""
@@ -3294,8 +3510,9 @@ class TaskbarWidget:
     def cancel_all_timers(self) -> None:
         """Cancel all active Tk after() timers owned by the widget."""
         self._cancel_timers()
+        self._stop_browser_hover_watch()
         self._cancel_menu_anim()
-        self._cancel_resize_anim()
+        self._cancel_resize_anim(restore_title=True)
         for tid in self._startup_timers:
             try:
                 self.root.after_cancel(tid)
@@ -3858,11 +4075,13 @@ class TaskbarWidget:
     def _on_input_focus_in(self, _event: tk.Event) -> None:
         self._clear_placeholder()
         self._composer_canvas.itemconfigure(self._composer_bg, outline=self._accent)
+        self._refresh_send_btn()
 
     def _on_input_focus_out(self, _event: tk.Event) -> None:
         self._composer_canvas.itemconfigure(self._composer_bg, outline=BORDER_SUBTLE)
         if not self._get_command_text():
             self._set_placeholder()
+        self._refresh_send_btn()
 
     def _get_command_text(self) -> str:
         if self._placeholder_active:
@@ -3885,6 +4104,7 @@ class TaskbarWidget:
         return None
 
     def _on_input_key_release(self, event: tk.Event) -> None:
+        self._refresh_send_btn()
         if event.keysym in ("Up", "Down", "Escape", "Return", "Tab"):
             return
         self._update_slash_popup()
@@ -4034,7 +4254,7 @@ class TaskbarWidget:
         if not self._menu_open or self._menu_closing:
             was_closing = self._menu_closing
             self._cancel_menu_anim()
-            self._cancel_resize_anim()
+            self._cancel_resize_anim(restore_title=True)
             self._menu_closing = False
             self._menu_open = True
             self._menu_animating = True
@@ -4092,6 +4312,7 @@ class TaskbarWidget:
                     if self._active_view == "browser" and hasattr(self, "_browser_view"):
                         self.menu.update_idletasks()
                         self._browser_view.set_visible(True)
+                        self._start_browser_hover_watch()
 
             _step_in(1)
         if pin and self._active_view == "chat":
@@ -4110,7 +4331,8 @@ class TaskbarWidget:
         if not self._menu_open or self._menu_closing:
             return
         self._cancel_menu_anim()
-        self._cancel_resize_anim()
+        self._cancel_resize_anim(restore_title=True)
+        self._stop_browser_hover_watch()
         self._menu_open = False
         self._menu_closing = True
         self._menu_animating = True
@@ -4142,6 +4364,8 @@ class TaskbarWidget:
                 self._menu_closing = False
                 self._menu_alpha = 1.0
                 self.menu.withdraw()
+                self._pack_view_content(self._active_view)
+                self._show_title_text(self._active_view)
                 self._current_menu_w = self.MENU_W
                 end_mx, end_my = self._compute_menu_pos(self.MENU_W)
                 self._menu_target_pos = (end_mx, end_my)
@@ -4166,12 +4390,29 @@ class TaskbarWidget:
                 self._switch_view("chat")
             self.open_menu(pin=True)
 
-    def _handle_submit(self, _event: Optional[tk.Event] = None) -> None:
+    def _on_status_pill_click(self, _event: Optional[tk.Event] = None) -> None:
         if self._state == "working":
             self.on_cancel()
+
+    def _refresh_send_btn(self) -> None:
+        if not hasattr(self, "_send_btn"):
             return
+        has_input = bool(self._get_command_text() or self._attached_file)
+        if self._state == "working" and not has_input:
+            self._send_btn.set_icon("stop")
+            self._send_btn.set_text_label("Stop")
+            self._send_btn.set_colors("#EF4444", "#DC2626", "#FFFFFF", "#FFFFFF")
+        else:
+            self._send_btn.set_icon("send")
+            self._send_btn.set_text_label("Send")
+            self._send_btn.set_colors(self._accent, self._accent_mid, self._btn_fg, self._btn_fg)
+
+    def _handle_submit(self, _event: Optional[tk.Event] = None) -> None:
         cmd = self._get_command_text()
         attached = self._attached_file
+        if self._state == "working" and not cmd and not attached:
+            self.on_cancel()
+            return
         if not cmd and not attached:
             return
         if cmd:
@@ -4180,11 +4421,10 @@ class TaskbarWidget:
         self._input_text.delete("1.0", "end")
         if attached:
             self._clear_attachment()
+        self._refresh_send_btn()
         self.on_submit(cmd, attached)
 
     def _run_quick(self, cmd: str) -> None:
-        if self._state == "working":
-            return
         self._history.append(cmd)
         self._history_idx = len(self._history)
         self.on_submit(cmd, None)
@@ -4356,26 +4596,26 @@ class TaskbarWidget:
             self._dock_canvas.itemconfigure(self._status_ring, outline=STATUS_WORK, state="normal")
             self._status_dot_lbl.configure(fg=STATUS_WORK)
             self._status_text_lbl.configure(text="Working", fg=STATUS_WORK)
-            self._send_btn.set_icon("stop")
-            self._send_btn.set_text_label("Stop")
-            self._send_btn.set_colors("#EF4444", "#DC2626", "#FFFFFF", "#FFFFFF")
+            for _w in (self._status_pill, self._status_dot_lbl, self._status_text_lbl):
+                _w.configure(cursor="hand2")
+            self._refresh_send_btn()
             self._pulse_working()
         elif state == "error":
             self._dock_canvas.itemconfigure(self._status_dot, fill=STATUS_ERR)
             self._dock_canvas.itemconfigure(self._status_ring, state="hidden")
             self._status_dot_lbl.configure(fg=STATUS_ERR)
             self._status_text_lbl.configure(text="Error", fg=STATUS_ERR)
-            self._send_btn.set_icon("send")
-            self._send_btn.set_text_label("Send")
-            self._send_btn.set_colors(self._accent, self._accent_mid, self._btn_fg, self._btn_fg)
+            for _w in (self._status_pill, self._status_dot_lbl, self._status_text_lbl):
+                _w.configure(cursor="")
+            self._refresh_send_btn()
         else:
             self._dock_canvas.itemconfigure(self._status_dot, fill=self._accent)
             self._dock_canvas.itemconfigure(self._status_ring, state="hidden")
             self._status_dot_lbl.configure(fg=self._accent)
             self._status_text_lbl.configure(text="Idle", fg=TEXT_MAIN)
-            self._send_btn.set_icon("send")
-            self._send_btn.set_text_label("Send")
-            self._send_btn.set_colors(self._accent, self._accent_mid, self._btn_fg, self._btn_fg)
+            for _w in (self._status_pill, self._status_dot_lbl, self._status_text_lbl):
+                _w.configure(cursor="")
+            self._refresh_send_btn()
 
         # Notify the user when the popup is closed and the agent finishes responding
         if prev_state == "working" and state in ("idle", "error") and not self._menu_open:

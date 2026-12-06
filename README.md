@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.13.1`)
+# Vector — Local Desktop AI Agent (`v0.14.0`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -260,6 +260,11 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.14.0` — Concurrent Python Commands While AI Thinks, Skeleton Tab Transitions & UI Fixes
+* **Added**: You can now run instant Python commands (`/ss`, `/stats`, `/open`, `/py`, `/note`, `/remind`, `open notepad`, math, custom plugins, etc.) **even while the AI is actively thinking** — typing text flips the Stop button into Send (and clicking the green `● Working` pill still lets you stop anytime) without cancelling the in-progress AI response.
+* **Improved**: Upgraded tab transitions to a clean 3-phase animation — the header title turns into a pulsing rounded **skeleton box**, outgoing tab elements fade out before morphing cleanly on a rounded skeleton canvas (eliminating ugly stretching browser toolbar/divider lines), then incoming elements and the real tab title fade smoothly in.
+* **Fixed**: Gave the header `Idle`/`Working` status pill a fixed width so `"Working"` never pushes the Clear Chat button, and fixed the Browser tab forcing the popup to stay pinned so moving the mouse away cleanly auto-hides the popup (including when leaving the native WebView2 pane).
+
 ### `v0.13.1` — Smooth Chat ↔ Browser Transitions & Widget Appear/Disappear Animations
 * **Improved**: Switching between Chat (or other tabs) and the embedded Chromium Browser now smoothly morphs the popup width (`392px ↔ 480px`) anchored to the right edge with cubic ease-out and a gentle cross-fade, while keeping WebView2 hidden mid-morph to prevent layout stutter.
 * **Improved**: Added Win32 layered `LWA_COLORKEY | LWA_ALPHA` animations (`win32_utils.set_window_alpha`) so the floating Vector dock pill glides and fades in smoothly on startup and both the popup and dock glide and fade out cleanly on exit (`/quit`, `X`, or `WM_DELETE_WINDOW`).
@@ -267,10 +272,6 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 ### `v0.13.0` — Custom Plugin System
 * **Added**: Drop-in Python plugin loader (`plugin_manager.py`) with `plugins/` folder support, example plugin (`plugins/quick_tools.py` adding `/flip` and `/roll`), `/plugins` & `/reload` hot-reload commands, dynamic `/` autocomplete integration, and a **Custom Plugins** manager card in Settings (enable/disable toggles, Open Plugins Folder, Reload Plugins).
 * **Protected**: Custom user plugins in `plugins/` are preserved automatically during 1-click `/update` installs, and buggy plugins are isolated so they never crash Vector.
-
-### `v0.12.2` — Security Hardening & Stability Bug Fixes
-* **Security**: Fixed `@` credential-phishing URL check in `is_safe_http_url()`, restricted `create_file` and `organize_folder` to safe user folders while blocking executable/script creation in safe mode, capped `safe_eval_math()` exponents against DoS, blocked `javascript:`/`data:`/arbitrary `file://` in Browser, added 50 MB zip-bomb & symlink guards in `updater.py`, moved PowerShell parameters to environment variables, and redacted API keys from LLM error messages.
-* **Fixed**: Separated Pop-Out browser profile (`.vector_browser_external/`) from embedded WebView2 (`.vector_browser_profile/`) to prevent `0x800700AA` profile lock errors, passed per-task `cancel_ev` into long steps after rapid Stop → New Task, and fixed `"err"` → `"error"` chat bubble tags.
 
 ---
 
