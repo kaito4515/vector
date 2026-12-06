@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.14.1 | Updated: 2026-12-06
+                   Current Version: v0.15.0 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -493,9 +493,28 @@ overlay, and local Ollama LLM integration.
     via hex color interpolation directly against solid BG_PANEL / BG_HEADER.
 
 
+[v0.15.0 — 2026-12-06] Configurable Popup Sizes, Transition Speeds & Smoother Time-Based Animations
+  Added:
+  - Added popup_size ("small" default 392x510 / Browser 480, "medium" 460x585
+    / Browser 580, "big" 540x670 / Browser 700, clamped cleanly to monitor
+    dimensions) and transition_duration_ms (0..1000ms, default 280ms) in
+    config.py with POPUP_SIZE_PRESETS and TRANSITION_PRESETS.
+  - Added live POPUP SIZE (Small / Medium / Big with smooth live resize) and
+    TRANSITION SPEED (Instant 0ms, Fast 160ms, Normal 280ms, Smooth 420ms,
+    Slow 600ms + custom ms input) cards in Settings (taskbar_widget.py).
+  Improved:
+  - Replaced fixed-step animations with continuous 60fps wall-clock
+    (time.perf_counter) quintic smootherstep easing across tab transitions,
+    popup size changes, open/close, and dock appear/disappear animations.
+  - Made PillButton auto-resize on <Configure> and scaled chat bubble wrap
+    widths dynamically with the selected popup size.
+  - Added regression tests in test_animations.py for popup size presets, live
+    resizing, custom transition clamping, and 0ms instant mode.
+
+
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 46/46 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+- 48/48 unit tests passing (test_web_scraper.py, test_nlp_research.py,
   test_llm_client.py, test_updater.py, test_browser_speedtest.py,
   test_security.py, test_plugins.py, test_animations.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.

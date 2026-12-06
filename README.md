@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.14.1`)
+# Vector — Local Desktop AI Agent (`v0.15.0`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -260,6 +260,11 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.15.0` — Configurable Popup Sizes, Transition Speeds & Smoother Time-Based Animations
+* **Added**: **Popup Size** selector in Settings (**Small** `392×510` default / **Medium** `460×585` / **Big** `540×670`, with matching wider Browser viewports, automatic screen clamping, dynamic chat bubble width, and live animated resizing).
+* **Added**: **Transition Speed** selector in Settings (**Instant** `0ms`, **Fast** `160ms`, **Normal** `280ms`, **Smooth** `420ms`, **Slow** `600ms`, plus custom `0–1000ms` input) controlling tab switches, popup open/close, and dock appear/disappear speed.
+* **Improved**: Upgraded all popup, tab, and dock animations to continuous 60fps wall-clock (`time.perf_counter`) quintic smootherstep easing for silky zero-jerk motion across every transition speed, and made `PillButton` auto-resize cleanly across all popup sizes.
+
 ### `v0.14.1` — Solid-Background Tab Transitions (No Color Shift)
 * **Fixed**: Kept popup window opacity locked at `1.0` during tab switches so the panel background color never turns translucent or shifts against desktop windows/wallpaper; tab elements and the tab title now fade cleanly against the solid `BG_PANEL`/`BG_HEADER` surface.
 
@@ -267,10 +272,6 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 * **Added**: You can now run instant Python commands (`/ss`, `/stats`, `/open`, `/py`, `/note`, `/remind`, `open notepad`, math, custom plugins, etc.) **even while the AI is actively thinking** — typing text flips the Stop button into Send (and clicking the green `● Working` pill still lets you stop anytime) without cancelling the in-progress AI response.
 * **Improved**: Upgraded tab transitions to a clean 3-phase animation — the header title turns into a pulsing rounded **skeleton box**, outgoing tab elements fade out before morphing cleanly on a rounded skeleton canvas (eliminating ugly stretching browser toolbar/divider lines), then incoming elements and the real tab title fade smoothly in.
 * **Fixed**: Gave the header `Idle`/`Working` status pill a fixed width so `"Working"` never pushes the Clear Chat button, and fixed the Browser tab forcing the popup to stay pinned so moving the mouse away cleanly auto-hides the popup (including when leaving the native WebView2 pane).
-
-### `v0.13.1` — Smooth Chat ↔ Browser Transitions & Widget Appear/Disappear Animations
-* **Improved**: Switching between Chat (or other tabs) and the embedded Chromium Browser now smoothly morphs the popup width (`392px ↔ 480px`) anchored to the right edge with cubic ease-out and a gentle cross-fade, while keeping WebView2 hidden mid-morph to prevent layout stutter.
-* **Improved**: Added Win32 layered `LWA_COLORKEY | LWA_ALPHA` animations (`win32_utils.set_window_alpha`) so the floating Vector dock pill glides and fades in smoothly on startup and both the popup and dock glide and fade out cleanly on exit (`/quit`, `X`, or `WM_DELETE_WINDOW`).
 
 ---
 

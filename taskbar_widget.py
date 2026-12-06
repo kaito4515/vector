@@ -6,11 +6,12 @@ from __future__ import annotations
 import colorsys
 from pathlib import Path
 import random
+import time
 import tkinter as tk
 from tkinter import colorchooser, filedialog
 from typing import Callable, Dict, List, Optional, Tuple
 
-from config import AgentConfig, COLOR_PRESETS, normalize_hex_color
+from config import AgentConfig, COLOR_PRESETS, POPUP_SIZE_PRESETS, TRANSITION_PRESETS, normalize_hex_color
 from llm_client import LLM_PROVIDERS, detect_local_llms
 from local_store import ClipItem, LocalStore, ReminderItem, parse_due_time
 from toast_notifier import SOUND_PRESETS, play_notification_sound
@@ -90,6 +91,12 @@ WELCOME_GREETINGS = [
     "Hello! Standing by — ask me anything or give me a task.",
     "Hey! Fresh slate — what would you like to get done?",
 ]
+
+
+def _smootherstep(t: float) -> float:
+    """Quintic C2-continuous ease-in-out (zero velocity & acceleration jerk at both ends)."""
+    x = max(0.0, min(1.0, float(t)))
+    return x * x * x * (x * (6.0 * x - 15.0) + 10.0)
 
 
 def _lerp_hex(c1: str, c2: str, t: float) -> str:
@@ -202,6 +209,7 @@ class PillButton(tk.Canvas):
         self._fill = fill
         self._hover_fill = hover_fill
         self._fg = fg
+        self._radius = radius
         self._hovered = False
 
         self._bg_id = _draw_rounded_rect(self, 1, 1, width - 1, height - 1, r=radius, fill=fill, outline="")
@@ -210,6 +218,19 @@ class PillButton(tk.Canvas):
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
         self.bind("<Button-1>", self._on_click)
+        self.bind("<Configure>", self._on_resize)
+
+    def _on_resize(self, event: tk.Event) -> None:
+        w = max(24, int(event.width))
+        h = max(18, int(event.height))
+        r = min(float(self._radius), (w - 2) / 2.0, (h - 2) / 2.0)
+        pts = [
+            1 + r, 1, w - 1 - r, 1, w - 1, 1, w - 1, 1 + r,
+            w - 1, h - 1 - r, w - 1, h - 1, w - 1 - r, h - 1, 1 + r, h - 1,
+            1, h - 1, 1, h - 1 - r, 1, 1 + r, 1, 1,
+        ]
+        self.coords(self._bg_id, *pts)
+        self.coords(self._txt_id, w / 2.0, h / 2.0)
 
     def _on_enter(self, _e: tk.Event) -> None:
         self._hovered = True
@@ -905,9 +926,12 @@ class TaskbarWidget:
         self.on_clear_chat = on_clear_chat
         self.plugin_manager = plugin_manager
 
-        # Adapt popup height gracefully to screen height (e.g. 720p displays)
-        _, sh = win32_utils.get_screen_size()
-        self.menu_h = max(420, min(self.MENU_H, sh - 96))
+        # Resolve popup size preset (small/medium/big) and clamp gracefully to screen size
+        def_w, br_w, preset_h = self._resolve_popup_dimensions(getattr(self.config, "popup_size", "small"))
+        self.MENU_W_DEFAULT = def_w
+        self.MENU_W_BROWSER = br_w
+        self.MENU_W = def_w
+        self.menu_h = preset_h
 
         self._menu_open = False
         self._menu_animating = False
@@ -915,6 +939,7 @@ class TaskbarWidget:
         self._menu_anim_timer: Optional[str] = None
         self._menu_target_pos: Tuple[int, int] = (0, 0)
         self._current_menu_w: int = self.MENU_W_DEFAULT
+        self._current_menu_h: int = self.menu_h
         self._menu_alpha: float = 1.0
         self._resize_anim_timer: Optional[str] = None
         self._resize_animating: bool = False
@@ -949,6 +974,8 @@ class TaskbarWidget:
         self._agent_bubbles: List[RoundedBubble] = []
         self._swatch_cards: Dict[str, tk.Frame] = {}
         self._ui_mode_cards: Dict[str, tk.Frame] = {}
+        self._popup_size_cards: Dict[str, tk.Frame] = {}
+        self._trans_speed_cards: Dict[int, tk.Frame] = {}
         self._hotkey_cards: Dict[str, tk.Frame] = {}
         self._rec_dur_cards: Dict[int, tk.Frame] = {}
         self._replay_fps_cards: Dict[int, tk.Frame] = {}
@@ -1654,6 +1681,142 @@ class TaskbarWidget:
                 w.bind("<Button-1>", lambda _e, k=m_key: self._select_ui_mode(k))
                 self._bind_settings_scroll(w)
             self._ui_mode_cards[m_key] = card
+
+        # --- Section 0b: Popup Size (Small / Medium / Big) ---
+        self._section_label(inner, "POPUP SIZE")
+
+        size_card = tk.Frame(inner, bg=BG_CARD, padx=10, pady=8)
+        size_card.pack(fill="x", pady=(0, 14))
+        self._bind_settings_scroll(size_card)
+
+        self._popup_size_cards.clear()
+        for idx, s_key in enumerate(("small", "medium", "big")):
+            info = POPUP_SIZE_PRESETS[s_key]
+            card = tk.Frame(
+                size_card,
+                bg=BG_PANEL,
+                padx=6,
+                pady=6,
+                highlightthickness=2,
+                highlightbackground=BG_CARD,
+                cursor="hand2",
+            )
+            card.grid(row=0, column=idx, sticky="ew", padx=3)
+            size_card.columnconfigure(idx, weight=1)
+            lbl = tk.Label(
+                card,
+                text=str(info["label"]),
+                fg=TEXT_MAIN,
+                bg=BG_PANEL,
+                font=("Segoe UI Semibold", 8),
+                cursor="hand2",
+            )
+            lbl.pack()
+            sub = tk.Label(
+                card,
+                text=str(info["subtitle"]),
+                fg=TEXT_MUTED,
+                bg=BG_PANEL,
+                font=("Segoe UI", 7),
+                cursor="hand2",
+            )
+            sub.pack()
+            for w in (card, lbl, sub):
+                w.bind("<Button-1>", lambda _e, k=s_key: self._select_popup_size(k))
+                self._bind_settings_scroll(w)
+            self._popup_size_cards[s_key] = card
+
+        # --- Section 0c: Transition Speed (Instant .. Slow + custom ms) ---
+        self._section_label(inner, "TRANSITION SPEED")
+
+        trans_card = tk.Frame(inner, bg=BG_CARD, padx=10, pady=8)
+        trans_card.pack(fill="x", pady=(0, 14))
+        self._bind_settings_scroll(trans_card)
+
+        trans_grid = tk.Frame(trans_card, bg=BG_CARD)
+        trans_grid.pack(fill="x")
+        self._bind_settings_scroll(trans_grid)
+
+        self._trans_speed_cards.clear()
+        for idx, (ms_val, ms_label) in enumerate(TRANSITION_PRESETS):
+            card = tk.Frame(
+                trans_grid,
+                bg=BG_PANEL,
+                padx=3,
+                pady=5,
+                highlightthickness=2,
+                highlightbackground=BG_CARD,
+                cursor="hand2",
+            )
+            card.grid(row=0, column=idx, sticky="ew", padx=2)
+            trans_grid.columnconfigure(idx, weight=1)
+            lbl = tk.Label(
+                card,
+                text=ms_label,
+                fg=TEXT_MAIN,
+                bg=BG_PANEL,
+                font=("Segoe UI Semibold", 7),
+                cursor="hand2",
+            )
+            lbl.pack()
+            sub = tk.Label(
+                card,
+                text=f"{ms_val}ms",
+                fg=TEXT_MUTED,
+                bg=BG_PANEL,
+                font=("Consolas", 7),
+                cursor="hand2",
+            )
+            sub.pack()
+            for w in (card, lbl, sub):
+                w.bind("<Button-1>", lambda _e, v=ms_val: self._select_transition_duration(v))
+                self._bind_settings_scroll(w)
+            self._trans_speed_cards[ms_val] = card
+
+        trans_custom_row = tk.Frame(trans_card, bg=BG_CARD)
+        trans_custom_row.pack(fill="x", pady=(7, 0))
+        self._bind_settings_scroll(trans_custom_row)
+        lbl_tr = tk.Label(
+            trans_custom_row,
+            text="Custom (ms, 0-1000):",
+            fg=TEXT_MUTED,
+            bg=BG_CARD,
+            font=("Segoe UI", 8),
+        )
+        lbl_tr.pack(side="left")
+        self._bind_settings_scroll(lbl_tr)
+        self._var_trans_ms = tk.StringVar(value=str(self._get_transition_ms()))
+        ent_tr = tk.Entry(
+            trans_custom_row,
+            textvariable=self._var_trans_ms,
+            width=6,
+            bg=BG_PANEL,
+            fg=TEXT_MAIN,
+            insertbackground=self._accent,
+            relief="flat",
+            font=("Consolas", 8),
+            justify="center",
+            highlightthickness=1,
+            highlightbackground=BORDER_SUBTLE,
+            highlightcolor=self._accent,
+        )
+        ent_tr.pack(side="left", padx=(6, 6), ipady=2)
+        ent_tr.bind("<Return>", lambda _e: self._apply_custom_transition_ms())
+        self._apply_trans_btn = PillButton(
+            trans_custom_row,
+            text="Apply",
+            command=self._apply_custom_transition_ms,
+            bg_parent=BG_CARD,
+            fill=BG_PANEL,
+            hover_fill=BG_CARD_HOVER,
+            fg=TEXT_MAIN,
+            width=48,
+            height=22,
+            radius=8,
+            font=("Segoe UI", 8),
+        )
+        self._apply_trans_btn.pack(side="left")
+        self._bind_settings_scroll(self._apply_trans_btn)
 
         # --- Section 1: Accent Color (Basic Colors) ---
         self._section_label(inner, "WIDGET & CURSOR COLOR")
@@ -2889,6 +3052,36 @@ class TaskbarWidget:
         TEXT_SUB = pal["TEXT_SUB"]
         TEXT_MUTED = pal["TEXT_MUTED"]
 
+    def _select_popup_size(self, size_key: str) -> None:
+        key = (size_key or "small").strip().lower()
+        if key not in POPUP_SIZE_PRESETS:
+            key = "small"
+        self.config.popup_size = key
+        self.config.save()
+        def_w, br_w, new_h = self._resolve_popup_dimensions(key)
+        self.MENU_W_DEFAULT = def_w
+        self.MENU_W_BROWSER = br_w
+        target_w = br_w if self._active_view == "browser" else def_w
+        self.MENU_W = target_w
+        self._apply_theme_to_ui()
+        self._animate_popup_size_change(target_w, new_h)
+
+    def _select_transition_duration(self, duration_ms: int) -> None:
+        clamped = max(0, min(1000, int(duration_ms)))
+        self.config.transition_duration_ms = clamped
+        self.config.save()
+        if hasattr(self, "_var_trans_ms"):
+            self._var_trans_ms.set(str(clamped))
+        self._apply_theme_to_ui()
+
+    def _apply_custom_transition_ms(self) -> None:
+        raw = self._var_trans_ms.get().strip() if hasattr(self, "_var_trans_ms") else ""
+        try:
+            val = int(float(raw))
+        except Exception:
+            val = self._get_transition_ms()
+        self._select_transition_duration(val)
+
     def _select_ui_mode(self, mode_key: str) -> None:
         new_mode = "light" if (mode_key or "dark").lower() == "light" else "dark"
         old_mode = getattr(self.config, "ui_mode", "dark")
@@ -3087,6 +3280,12 @@ class TaskbarWidget:
             card.configure(highlightbackground=accent if key == self.config.theme_color else BG_CARD)
         for key, card in self._ui_mode_cards.items():
             card.configure(highlightbackground=accent if key == getattr(self.config, "ui_mode", "dark") else BG_CARD)
+        cur_size = getattr(self.config, "popup_size", "small")
+        for key, card in self._popup_size_cards.items():
+            card.configure(highlightbackground=accent if key == cur_size else BG_CARD)
+        cur_trans = self._get_transition_ms()
+        for ms_val, card in self._trans_speed_cards.items():
+            card.configure(highlightbackground=accent if ms_val == cur_trans else BG_CARD)
         for key, card in self._hotkey_cards.items():
             card.configure(highlightbackground=accent if key == self.config.global_hotkey else BG_CARD)
         for secs, card in self._rec_dur_cards.items():
@@ -3295,6 +3494,81 @@ class TaskbarWidget:
         if restore_title and self._title_skeleton_active:
             self._show_title_text(self._active_view)
 
+    @staticmethod
+    def _resolve_popup_dimensions(size_key: str) -> Tuple[int, int, int]:
+        """Return screen-clamped (default_w, browser_w, height) for 'small', 'medium', or 'big'."""
+        key = (size_key or "small").strip().lower()
+        preset = POPUP_SIZE_PRESETS.get(key, POPUP_SIZE_PRESETS["small"])
+        sw, sh = win32_utils.get_screen_size()
+        def_w = max(360, min(int(preset["width"]), sw - 28))
+        br_w = max(def_w + 48, min(int(preset["browser_width"]), sw - 24))
+        h = max(420, min(int(preset["height"]), sh - 96))
+        return def_w, br_w, h
+
+    def _get_transition_ms(self) -> int:
+        try:
+            return max(0, min(1000, int(getattr(self.config, "transition_duration_ms", 280))))
+        except Exception:
+            return 280
+
+    def _animate_popup_size_change(self, target_w: int, target_h: int) -> None:
+        """Smoothly glide popup width and height when changing Small / Medium / Big in Settings."""
+        self._cancel_resize_anim(restore_title=True)
+        if self._app_closing or not self._menu_open or self._menu_closing or self._menu_animating:
+            self._current_menu_w = target_w
+            self._current_menu_h = target_h
+            self.menu_h = target_h
+            mx, my = self._compute_menu_pos(target_w, target_h)
+            self._menu_target_pos = (mx, my)
+            if not self._menu_animating:
+                self.menu.geometry(f"{target_w}x{target_h}+{mx}+{my}")
+            return
+
+        start_w = self._current_menu_w
+        start_h = self._current_menu_h
+        self.menu_h = target_h
+        dur_ms = self._get_transition_ms()
+        if dur_ms <= 0 or (start_w == target_w and start_h == target_h):
+            self._current_menu_w = target_w
+            self._current_menu_h = target_h
+            mx, my = self._compute_menu_pos(target_w, target_h)
+            self._menu_target_pos = (mx, my)
+            self.menu.geometry(f"{target_w}x{target_h}+{mx}+{my}")
+            self.menu.update_idletasks()
+            return
+
+        self._resize_animating = True
+        t0 = time.perf_counter()
+        dur_s = dur_ms / 1000.0
+
+        def _tick() -> None:
+            if self._app_closing or not self._menu_open or self._menu_closing:
+                self._resize_anim_timer = None
+                self._resize_animating = False
+                return
+            p = min(1.0, (time.perf_counter() - t0) / dur_s)
+            ease = _smootherstep(p)
+            cur_w = int(round(start_w + (target_w - start_w) * ease))
+            cur_h = int(round(start_h + (target_h - start_h) * ease))
+            self._current_menu_w = cur_w
+            self._current_menu_h = cur_h
+            cur_mx, cur_my = self._compute_menu_pos(cur_w, cur_h)
+            self.menu.geometry(f"{cur_w}x{cur_h}+{cur_mx}+{cur_my}")
+            if p < 1.0:
+                self._resize_anim_timer = self.root.after(10, _tick)
+            else:
+                self._resize_anim_timer = None
+                self._resize_animating = False
+                self._current_menu_w = target_w
+                self._current_menu_h = target_h
+                end_mx, end_my = self._compute_menu_pos(target_w, target_h)
+                self._menu_target_pos = (end_mx, end_my)
+                self.menu.geometry(f"{target_w}x{target_h}+{end_mx}+{end_my}")
+                self.menu.update_idletasks()
+                win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+
+        _tick()
+
     def _animate_menu_transition(
         self,
         prev_view: str,
@@ -3302,49 +3576,101 @@ class TaskbarWidget:
         start_w: int,
         target_w: int,
     ) -> None:
-        """3-phase solid-background tab transition: skeleton title + element fade out -> morph -> fade in.
+        """Silky wall-clock 60fps solid-background tab transition using quintic smootherstep easing.
 
         Keeps window opacity locked at 1.0 so the popup background color never shifts or bleeds through.
+        Respects config.transition_duration_ms (0ms = instant).
         """
         self._cancel_resize_anim()
         if self._app_closing or not self._menu_open or self._menu_closing:
             return
 
-        self._resize_animating = True
         self._menu_alpha = 1.0
         try:
             self.menu.attributes("-alpha", 1.0)
         except Exception:
             pass
-        self._show_title_skeleton(0.25)
 
-        # Immediately swap body to the solid-background transition canvas so outgoing widgets fade cleanly
-        # without ever exposing bare browser toolbar/divider lines or shifting the popup background color.
+        if target_view == "browser":
+            self._browser_view.ensure_started()
+
+        base_ms = self._get_transition_ms()
+        if base_ms <= 0:
+            self._current_menu_w = target_w
+            self._current_menu_h = self.menu_h
+            end_mx, end_my = self._compute_menu_pos(target_w, self.menu_h)
+            self._menu_target_pos = (end_mx, end_my)
+            self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
+            self._pack_view_content(target_view)
+            self._show_title_text(target_view, fg_color=TEXT_MAIN)
+            self.menu.update_idletasks()
+            win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+            if self._active_view == "browser" and self._menu_open and not self._menu_closing:
+                self._browser_view.set_visible(True)
+                self._start_browser_hover_watch()
+            elif self._active_view == "chat":
+                self._scroll_chat_to_bottom()
+            return
+
+        eff_ms = base_ms if start_w != target_w else max(90, int(round(base_ms * 0.68)))
+        dur_s = eff_ms / 1000.0
+        self._resize_animating = True
+        self._show_title_skeleton(0.20)
+
         self._unpack_all_views()
         self._transition_canvas.pack(fill="both", expand=True)
         self._draw_body_skeleton(prev_view, start_w, 0.90)
 
-        # Start Chromium lazily in background if heading to Browser (kept unpacked until Phase 3!)
-        if target_view == "browser":
-            self._browser_view.ensure_started()
+        t0 = time.perf_counter()
+        revealed = {"done": False}
+        last_geom = {"w": start_w}
 
-        fade_out_steps = 4
-        morph_steps = 9 if start_w != target_w else 2
-        fade_in_steps = 4
-
-        def _phase3_fade_in(step: int = 1) -> None:
+        def _tick() -> None:
             if self._app_closing or not self._menu_open or self._menu_closing:
                 self._resize_anim_timer = None
                 self._resize_animating = False
                 return
-            t = step / fade_in_steps
-            ease = 1.0 - (1.0 - t) ** 3
-            try:
-                self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, ease))
-            except Exception:
-                pass
-            if step < fade_in_steps:
-                self._resize_anim_timer = self.root.after(14, lambda: _phase3_fade_in(step + 1))
+
+            p = min(1.0, (time.perf_counter() - t0) / dur_s)
+
+            if p < 0.22:
+                u = _smootherstep(p / 0.22)
+                self._show_title_skeleton(0.20 + 0.45 * u)
+                self._draw_body_skeleton(prev_view, start_w, max(0.10, 0.90 * (1.0 - 0.85 * u)))
+            elif p < 0.80:
+                u = (p - 0.22) / 0.58
+                ease = _smootherstep(u)
+                cur_w = int(round(start_w + (target_w - start_w) * ease))
+                self._current_menu_w = cur_w
+                if cur_w != last_geom["w"]:
+                    last_geom["w"] = cur_w
+                    cur_mx, cur_my = self._compute_menu_pos(cur_w, self.menu_h)
+                    self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
+                shimmer = 0.55 + 0.45 * (1.0 - abs(2.0 * u - 1.0))
+                self._show_title_skeleton(shimmer)
+                if u <= 0.62:
+                    skel_a = 0.14 + 0.68 * _smootherstep(u / 0.62)
+                else:
+                    skel_a = max(0.0, 0.82 * (1.0 - _smootherstep((u - 0.62) / 0.38)))
+                self._draw_body_skeleton(target_view, cur_w, skel_a)
+            else:
+                if not revealed["done"]:
+                    revealed["done"] = True
+                    self._current_menu_w = target_w
+                    self._current_menu_h = self.menu_h
+                    end_mx, end_my = self._compute_menu_pos(target_w, self.menu_h)
+                    self._menu_target_pos = (end_mx, end_my)
+                    self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
+                    self._pack_view_content(target_view)
+                    self._show_title_text(target_view, fg_color=BG_HEADER)
+                u = _smootherstep((p - 0.80) / 0.20)
+                try:
+                    self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
+                except Exception:
+                    pass
+
+            if p < 1.0:
+                self._resize_anim_timer = self.root.after(10, _tick)
             else:
                 self._resize_anim_timer = None
                 self._resize_animating = False
@@ -3357,55 +3683,7 @@ class TaskbarWidget:
                 elif self._active_view == "chat":
                     self._scroll_chat_to_bottom()
 
-        def _phase2_morph(step: int = 1) -> None:
-            if self._app_closing or not self._menu_open or self._menu_closing:
-                self._resize_anim_timer = None
-                self._resize_animating = False
-                return
-            t = step / morph_steps
-            ease = 1.0 - (1.0 - t) ** 3
-            cur_w = int(round(start_w + (target_w - start_w) * ease))
-            self._current_menu_w = cur_w
-            cur_mx, cur_my = self._compute_menu_pos(cur_w)
-            self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
-
-            # Soft shimmer on title skeleton + smooth rise/dissolve of target skeleton on solid BG_PANEL
-            shimmer = 0.5 + 0.5 * (1.0 - abs(2.0 * t - 1.0))
-            self._show_title_skeleton(shimmer)
-            if t <= 0.65:
-                skel_intensity = 0.20 + 0.65 * (t / 0.65)
-            else:
-                skel_intensity = max(0.0, 0.85 * (1.0 - (t - 0.65) / 0.35))
-            self._draw_body_skeleton(target_view, cur_w, skel_intensity)
-
-            if step < morph_steps:
-                self._resize_anim_timer = self.root.after(14, lambda: _phase2_morph(step + 1))
-            else:
-                # Snap exact destination geometry BEFORE packing real incoming widgets (zero stretching!)
-                self._current_menu_w = target_w
-                end_mx, end_my = self._compute_menu_pos(target_w)
-                self._menu_target_pos = (end_mx, end_my)
-                self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
-                self._pack_view_content(target_view)
-                self._show_title_text(target_view, fg_color=BG_HEADER)
-                self._resize_anim_timer = self.root.after(14, lambda: _phase3_fade_in(1))
-
-        def _phase1_fade_out(step: int = 1) -> None:
-            if self._app_closing or not self._menu_open or self._menu_closing:
-                self._resize_anim_timer = None
-                self._resize_animating = False
-                return
-            t = step / fade_out_steps
-            ease = t * t
-            self._show_title_skeleton(0.25 + 0.5 * t)
-            self._draw_body_skeleton(prev_view, start_w, max(0.15, 0.90 * (1.0 - 0.82 * ease)))
-            if step < fade_out_steps:
-                self._resize_anim_timer = self.root.after(14, lambda: _phase1_fade_out(step + 1))
-            else:
-                self._draw_body_skeleton(target_view, start_w, 0.20)
-                self._resize_anim_timer = self.root.after(14, lambda: _phase2_morph(1))
-
-        _phase1_fade_out(1)
+        self._resize_anim_timer = self.root.after(10, _tick)
 
     def _switch_view(self, target: str) -> None:
         if self._app_closing:
@@ -3823,6 +4101,13 @@ class TaskbarWidget:
         except Exception:
             pass
         self._var_rec_duration.set(str(self.config.record_duration_sec))
+        if hasattr(self, "_var_trans_ms"):
+            try:
+                tr_ms = int(float(self._var_trans_ms.get().strip()))
+                self.config.transition_duration_ms = max(0, min(1000, tr_ms))
+            except Exception:
+                pass
+            self._var_trans_ms.set(str(self.config.transition_duration_ms))
         self.config.llm_provider = (self._var_llm_provider.get() or "ollama").strip().lower()
         self.config.llm_url = self._var_llm_url.get().strip()
         self.config.llm_model = self._var_llm_model.get().strip() or "llama3.2"
@@ -3879,20 +4164,38 @@ class TaskbarWidget:
         dy = max(8, min(sh - self.DOCK_H - 8, int(dy)))
         return (dx, dy)
 
-    def _compute_menu_pos(self, width: Optional[int] = None) -> Tuple[int, int]:
+    def _compute_menu_pos(
+        self,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+    ) -> Tuple[int, int]:
         sw, _sh = win32_utils.get_screen_size()
         margin_x = 12
         w = int(width if width is not None else self.MENU_W)
+        h = int(height if height is not None else self.menu_h)
         dx, dy = self._last_dock_pos or self._compute_dock_target_pos()
         mx = max(8, min(sw - w - margin_x, dx + self.DOCK_W - w))
-        my = max(8, dy - self.menu_h - 10)
+        my = max(8, dy - h - 10)
         return (int(mx), int(my))
 
     def _animate_dock_appear(self) -> None:
         """Smoothly fade and glide the floating Vector dock pill into the bottom-right corner on startup."""
         dx, dy = self._compute_dock_target_pos()
         self._last_dock_pos = (dx, dy)
-        self._menu_target_pos = self._compute_menu_pos(self.MENU_W)
+        self._menu_target_pos = self._compute_menu_pos(self.MENU_W, self.menu_h)
+
+        dur_ms = int(round(self._get_transition_ms() * 0.90))
+        if dur_ms <= 0:
+            self._dock_animating = False
+            self._dock_alpha = 1.0
+            self.dock.geometry(f"{self.DOCK_W}x{self.DOCK_H}+{dx}+{dy}")
+            self.dock.deiconify()
+            self.dock.update_idletasks()
+            hwnd = int(self.dock.winfo_id())
+            win32_utils.set_window_alpha(hwnd, 1.0, transparent_rgb=(1, 2, 3))
+            win32_utils.keep_window_topmost(hwnd)
+            return
+
         start_offset = 16
         self._dock_animating = True
         self._dock_alpha = 0.0
@@ -3904,14 +4207,15 @@ class TaskbarWidget:
         win32_utils.set_window_alpha(hwnd, 0.0, transparent_rgb=(1, 2, 3))
         win32_utils.keep_window_topmost(hwnd)
 
-        total_steps = 16
+        t0 = time.perf_counter()
+        dur_s = max(0.08, dur_ms / 1000.0)
 
-        def _step_appear(step: int = 1) -> None:
+        def _tick_appear() -> None:
             if self._app_closing:
                 self._dock_anim_timer = None
                 return
-            t = step / total_steps
-            ease = 1.0 - (1.0 - t) ** 3
+            p = min(1.0, (time.perf_counter() - t0) / dur_s)
+            ease = 1.0 - (1.0 - p) ** 3
             cur_y = int(round(dy + start_offset * (1.0 - ease)))
             self._dock_alpha = min(1.0, ease)
             try:
@@ -3919,8 +4223,8 @@ class TaskbarWidget:
                 win32_utils.set_window_alpha(hwnd, self._dock_alpha, transparent_rgb=(1, 2, 3))
             except Exception:
                 pass
-            if step < total_steps:
-                self._dock_anim_timer = self.root.after(15, lambda: _step_appear(step + 1))
+            if p < 1.0:
+                self._dock_anim_timer = self.root.after(10, _tick_appear)
             else:
                 self._dock_anim_timer = None
                 self._dock_animating = False
@@ -3931,7 +4235,7 @@ class TaskbarWidget:
                     pass
                 self._sync_to_taskbar(force=True)
 
-        self._dock_anim_timer = self.root.after(15, lambda: _step_appear(1))
+        self._dock_anim_timer = self.root.after(10, _tick_appear)
 
     def animate_close(self, on_done: Callable[[], None]) -> None:
         """Smoothly fade and glide out the widget (and open popup) before shutting down."""
@@ -3955,6 +4259,19 @@ class TaskbarWidget:
         self._menu_open = False
         self._pinned = False
 
+        dur_ms = int(round(self._get_transition_ms() * 0.72))
+        if dur_ms <= 0:
+            try:
+                self.menu.withdraw()
+            except Exception:
+                pass
+            try:
+                self.dock.withdraw()
+            except Exception:
+                pass
+            on_done()
+            return
+
         try:
             dx, dy = int(self.dock.winfo_x()), int(self.dock.winfo_y())
         except Exception:
@@ -3963,22 +4280,24 @@ class TaskbarWidget:
         start_dock_alpha = max(0.05, float(self._dock_alpha))
         dock_hwnd = int(self.dock.winfo_id())
 
-        mx, my, mw = self._menu_target_pos[0], self._menu_target_pos[1], self._current_menu_w
+        mx, my, mw, mh = self._menu_target_pos[0], self._menu_target_pos[1], self._current_menu_w, self._current_menu_h
         start_menu_alpha = max(0.05, float(self._menu_alpha))
         if menu_was_visible:
             try:
                 mx = int(self.menu.winfo_x())
                 my = int(self.menu.winfo_y())
                 mw = max(200, int(self.menu.winfo_width()))
+                mh = max(200, int(self.menu.winfo_height()))
             except Exception:
                 pass
 
-        total_steps = 14
+        t0 = time.perf_counter()
+        dur_s = max(0.08, dur_ms / 1000.0)
 
-        def _step_close(step: int = 1) -> None:
-            t = step / total_steps
-            ease_alpha = t * t * (3.0 - 2.0 * t)
-            ease_slide = t * t
+        def _tick_close() -> None:
+            p = min(1.0, (time.perf_counter() - t0) / dur_s)
+            ease_alpha = _smootherstep(p)
+            ease_slide = p * p
             cur_dock_alpha = max(0.0, start_dock_alpha * (1.0 - ease_alpha))
             cur_dy = int(round(dy + 14 * ease_slide))
             try:
@@ -3990,12 +4309,12 @@ class TaskbarWidget:
                 cur_menu_alpha = max(0.0, start_menu_alpha * (1.0 - ease_alpha))
                 cur_my = int(round(my + 16 * ease_slide))
                 try:
-                    self.menu.geometry(f"{mw}x{self.menu_h}+{mx}+{cur_my}")
+                    self.menu.geometry(f"{mw}x{mh}+{mx}+{cur_my}")
                     self.menu.attributes("-alpha", cur_menu_alpha)
                 except Exception:
                     pass
-            if step < total_steps:
-                self._dock_anim_timer = self.root.after(14, lambda: _step_close(step + 1))
+            if p < 1.0:
+                self._dock_anim_timer = self.root.after(10, _tick_close)
             else:
                 self._dock_anim_timer = None
                 try:
@@ -4008,7 +4327,7 @@ class TaskbarWidget:
                     pass
                 on_done()
 
-        _step_close(1)
+        self._dock_anim_timer = self.root.after(10, _tick_close)
 
     def _sync_to_taskbar(self, force: bool = False) -> bool:
         if self._dock_animating or self._app_closing:
@@ -4258,60 +4577,82 @@ class TaskbarWidget:
             self._refresh_dock_visuals()
 
             self._current_menu_w = self.MENU_W
-            mx, my = self._compute_menu_pos(self.MENU_W)
+            self._current_menu_h = self.menu_h
+            mx, my = self._compute_menu_pos(self.MENU_W, self.menu_h)
             self._menu_target_pos = (mx, my)
-            start_alpha = self._menu_alpha if was_closing else 0.0
-            start_y = my + int(round(18 * (1.0 - start_alpha)))
-            self._menu_alpha = start_alpha
-            try:
-                self.menu.attributes("-alpha", start_alpha)
-            except Exception:
-                pass
-            self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{start_y}")
-            self.menu.deiconify()
-            self.menu.attributes("-topmost", True)
-            win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
-            self._scroll_chat_to_bottom()
-
-            total_steps = 12
-
-            def _step_in(step: int = 1) -> None:
-                if self._menu_closing or not self._menu_open or self._app_closing:
-                    return
-                t = step / total_steps
-                ease = 1.0 - (1.0 - t) ** 3
-                cur_w = self._current_menu_w
-                cur_mx, cur_my_target = self._compute_menu_pos(cur_w)
-                cur_y = int(round(start_y + (cur_my_target - start_y) * ease))
-                self._menu_alpha = min(1.0, start_alpha + (1.0 - start_alpha) * ease)
-                self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_y}")
+            dur_ms = int(round(self._get_transition_ms() * 0.72))
+            if dur_ms <= 0:
+                self._menu_animating = False
+                self._menu_alpha = 1.0
+                self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{my}")
                 try:
-                    self.menu.attributes("-alpha", self._menu_alpha)
+                    self.menu.attributes("-alpha", 1.0)
                 except Exception:
                     pass
-                if step < total_steps:
-                    self._menu_anim_timer = self.root.after(14, lambda: _step_in(step + 1))
-                else:
-                    self._menu_anim_timer = None
-                    self._menu_animating = False
-                    end_w = self.MENU_W
-                    self._current_menu_w = end_w
-                    end_mx, end_my = self._compute_menu_pos(end_w)
-                    self._menu_target_pos = (end_mx, end_my)
-                    self.menu.geometry(f"{end_w}x{self.menu_h}+{end_mx}+{end_my}")
-                    self._menu_alpha = 1.0
+                self.menu.deiconify()
+                self.menu.attributes("-topmost", True)
+                win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                self._scroll_chat_to_bottom()
+                if self._active_view == "browser" and hasattr(self, "_browser_view"):
+                    self.menu.update_idletasks()
+                    self._browser_view.set_visible(True)
+                    self._start_browser_hover_watch()
+            else:
+                start_alpha = self._menu_alpha if was_closing else 0.0
+                start_y = my + int(round(18 * (1.0 - start_alpha)))
+                self._menu_alpha = start_alpha
+                try:
+                    self.menu.attributes("-alpha", start_alpha)
+                except Exception:
+                    pass
+                self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{start_y}")
+                self.menu.deiconify()
+                self.menu.attributes("-topmost", True)
+                win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                self._scroll_chat_to_bottom()
+
+                t0 = time.perf_counter()
+                dur_s = max(0.06, dur_ms / 1000.0)
+
+                def _tick_in() -> None:
+                    if self._menu_closing or not self._menu_open or self._app_closing:
+                        return
+                    p = min(1.0, (time.perf_counter() - t0) / dur_s)
+                    ease = 1.0 - (1.0 - p) ** 3
+                    cur_w = self._current_menu_w
+                    cur_h = self.menu_h
+                    cur_mx, cur_my_target = self._compute_menu_pos(cur_w, cur_h)
+                    cur_y = int(round(start_y + (cur_my_target - start_y) * ease))
+                    self._menu_alpha = min(1.0, start_alpha + (1.0 - start_alpha) * ease)
+                    self.menu.geometry(f"{cur_w}x{cur_h}+{cur_mx}+{cur_y}")
                     try:
-                        self.menu.attributes("-alpha", 1.0)
+                        self.menu.attributes("-alpha", self._menu_alpha)
                     except Exception:
                         pass
-                    win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
-                    self._scroll_chat_to_bottom()
-                    if self._active_view == "browser" and hasattr(self, "_browser_view"):
-                        self.menu.update_idletasks()
-                        self._browser_view.set_visible(True)
-                        self._start_browser_hover_watch()
+                    if p < 1.0:
+                        self._menu_anim_timer = self.root.after(10, _tick_in)
+                    else:
+                        self._menu_anim_timer = None
+                        self._menu_animating = False
+                        end_w = self.MENU_W
+                        self._current_menu_w = end_w
+                        self._current_menu_h = self.menu_h
+                        end_mx, end_my = self._compute_menu_pos(end_w, self.menu_h)
+                        self._menu_target_pos = (end_mx, end_my)
+                        self.menu.geometry(f"{end_w}x{self.menu_h}+{end_mx}+{end_my}")
+                        self._menu_alpha = 1.0
+                        try:
+                            self.menu.attributes("-alpha", 1.0)
+                        except Exception:
+                            pass
+                        win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                        self._scroll_chat_to_bottom()
+                        if self._active_view == "browser" and hasattr(self, "_browser_view"):
+                            self.menu.update_idletasks()
+                            self._browser_view.set_visible(True)
+                            self._start_browser_hover_watch()
 
-            _step_in(1)
+                self._menu_anim_timer = self.root.after(10, _tick_in)
         if pin and self._active_view == "chat":
             self.menu.focus_force()
             self._input_text.focus_set()
@@ -4336,25 +4677,46 @@ class TaskbarWidget:
         self._refresh_dock_visuals()
 
         cur_w = self._current_menu_w
-        mx, my = self._compute_menu_pos(cur_w)
-        start_alpha = max(0.05, float(self._menu_alpha))
-        total_steps = 10
+        cur_h = self._current_menu_h
+        mx, my = self._compute_menu_pos(cur_w, cur_h)
+        dur_ms = int(round(self._get_transition_ms() * 0.58))
+        if dur_ms <= 0:
+            self._menu_animating = False
+            self._menu_closing = False
+            self._menu_alpha = 1.0
+            self.menu.withdraw()
+            self._pack_view_content(self._active_view)
+            self._show_title_text(self._active_view)
+            self._current_menu_w = self.MENU_W
+            self._current_menu_h = self.menu_h
+            end_mx, end_my = self._compute_menu_pos(self.MENU_W, self.menu_h)
+            self._menu_target_pos = (end_mx, end_my)
+            self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{end_mx}+{end_my}")
+            try:
+                self.menu.attributes("-alpha", 1.0)
+            except Exception:
+                pass
+            return
 
-        def _step_out(step: int = 1) -> None:
+        start_alpha = max(0.05, float(self._menu_alpha))
+        t0 = time.perf_counter()
+        dur_s = max(0.06, dur_ms / 1000.0)
+
+        def _tick_out() -> None:
             if self._menu_open or not self._menu_closing or self._app_closing:
                 return
-            t = step / total_steps
-            ease_slide = t * t
-            ease_alpha = t * t * (3.0 - 2.0 * t)
+            p = min(1.0, (time.perf_counter() - t0) / dur_s)
+            ease_slide = p * p
+            ease_alpha = _smootherstep(p)
             cur_y = int(round(my + 16 * ease_slide))
             self._menu_alpha = max(0.0, start_alpha * (1.0 - ease_alpha))
-            self.menu.geometry(f"{cur_w}x{self.menu_h}+{mx}+{cur_y}")
+            self.menu.geometry(f"{cur_w}x{cur_h}+{mx}+{cur_y}")
             try:
                 self.menu.attributes("-alpha", self._menu_alpha)
             except Exception:
                 pass
-            if step < total_steps:
-                self._menu_anim_timer = self.root.after(13, lambda: _step_out(step + 1))
+            if p < 1.0:
+                self._menu_anim_timer = self.root.after(10, _tick_out)
             else:
                 self._menu_anim_timer = None
                 self._menu_animating = False
@@ -4364,7 +4726,8 @@ class TaskbarWidget:
                 self._pack_view_content(self._active_view)
                 self._show_title_text(self._active_view)
                 self._current_menu_w = self.MENU_W
-                end_mx, end_my = self._compute_menu_pos(self.MENU_W)
+                self._current_menu_h = self.menu_h
+                end_mx, end_my = self._compute_menu_pos(self.MENU_W, self.menu_h)
                 self._menu_target_pos = (end_mx, end_my)
                 self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{end_mx}+{end_my}")
                 try:
@@ -4372,7 +4735,7 @@ class TaskbarWidget:
                 except Exception:
                     pass
 
-        _step_out(1)
+        self._menu_anim_timer = self.root.after(10, _tick_out)
 
     def toggle_menu_from_hotkey(self) -> None:
         """Called from the global hotkey listener to summon or dismiss the chat box."""
@@ -4504,6 +4867,10 @@ class TaskbarWidget:
             except Exception:
                 win32_utils.copy_to_clipboard(t)
 
+        user_max_w = max(245, self.MENU_W_DEFAULT - 147)
+        agent_max_w = max(255, self.MENU_W_DEFAULT - 137)
+        muted_wrap = max(310, self.MENU_W_DEFAULT - 82)
+
         if tag == "user":
             bubble = RoundedBubble(
                 row,
@@ -4514,7 +4881,7 @@ class TaskbarWidget:
                 on_copy=_copy_msg,
                 show_copy_btn=False,
                 text_mode=self.config.use_text_labels,
-                max_width=245,
+                max_width=user_max_w,
                 radius=16,
             )
             bubble.pack(side="right", anchor="e")
@@ -4528,7 +4895,7 @@ class TaskbarWidget:
                 fg=TEXT_MUTED,
                 bg=BG_PANEL,
                 font=("Segoe UI", 8),
-                wraplength=310,
+                wraplength=muted_wrap,
                 justify="center",
             )
             lbl.pack(anchor="center", pady=2)
@@ -4561,7 +4928,7 @@ class TaskbarWidget:
                 on_copy=_copy_msg,
                 show_copy_btn=True,
                 text_mode=self.config.use_text_labels,
-                max_width=255,
+                max_width=agent_max_w,
                 radius=16,
             )
             bubble.pack(side="left", anchor="w")

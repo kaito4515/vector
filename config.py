@@ -11,6 +11,40 @@ from typing import Dict, List, Optional, Tuple
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 
 
+# Popup size presets: (default_width, browser_width, height)
+POPUP_SIZE_PRESETS: Dict[str, Dict[str, object]] = {
+    "small": {
+        "label": "Small",
+        "subtitle": "Compact (Default)",
+        "width": 392,
+        "browser_width": 480,
+        "height": 510,
+    },
+    "medium": {
+        "label": "Medium",
+        "subtitle": "Balanced",
+        "width": 460,
+        "browser_width": 580,
+        "height": 585,
+    },
+    "big": {
+        "label": "Big",
+        "subtitle": "Spacious",
+        "width": 540,
+        "browser_width": 700,
+        "height": 670,
+    },
+}
+
+TRANSITION_PRESETS: Tuple[Tuple[int, str], ...] = (
+    (0, "Instant"),
+    (160, "Fast"),
+    (280, "Normal"),
+    (420, "Smooth"),
+    (600, "Slow"),
+)
+
+
 # Harmonious basic color themes for both the floating cursor and widget UI
 COLOR_PRESETS: Dict[str, Dict[str, object]] = {
     "blue": {
@@ -161,6 +195,8 @@ class AgentConfig:
     cursor_speed_px_per_sec: float = 1400.0
 
     # Widget & feature settings
+    popup_size: str = "small"  # "small" (default), "medium", "big"
+    transition_duration_ms: int = 280  # 0 (instant) to 1000 ms for popup & tab transitions
     hover_open_delay_ms: int = 350
     hover_close_delay_ms: int = 360
     safe_mode: bool = True
@@ -226,6 +262,14 @@ class AgentConfig:
                 else:
                     cfg.set_ai_mode(cfg.ai_mode)
                 cfg.apply_theme_color(cfg.theme_color)
+                if (cfg.popup_size or "").lower() not in POPUP_SIZE_PRESETS:
+                    cfg.popup_size = "small"
+                else:
+                    cfg.popup_size = cfg.popup_size.lower()
+                try:
+                    cfg.transition_duration_ms = max(0, min(1000, int(cfg.transition_duration_ms)))
+                except Exception:
+                    cfg.transition_duration_ms = 280
                 return cfg
             except Exception:
                 pass

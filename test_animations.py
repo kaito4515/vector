@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from agent_brain import ActionStep, LocalAgentBrain
-from config import AgentConfig
+import config as config_mod
+from config import AgentConfig, POPUP_SIZE_PRESETS
 import local_store
 from local_store import LocalStore
 from task_runner import TaskRunner
@@ -25,6 +26,7 @@ class AnimationTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         tmp_dir = Path(self._tmp.name)
         self._store_patches = [
+            patch.object(config_mod, "CONFIG_PATH", tmp_dir / "config.json"),
             patch.object(local_store, "NOTES_PATH", tmp_dir / "notes.json"),
             patch.object(local_store, "REMINDERS_PATH", tmp_dir / "reminders.json"),
             patch.object(local_store, "CLIPBOARD_PATH", tmp_dir / "clipboard_history.json"),
@@ -228,6 +230,58 @@ class AnimationTests(unittest.TestCase):
         # After submitting, empty input reverts button back to Stop while still working
         self.assertEqual(self.widget._send_btn._icon, "stop")
 
+    def test_popup_size_presets_default_small_and_resize_live(self) -> None:
+        self._pump_ms(340)
+        self.assertEqual(self.config.popup_size, "small")
+        self.assertEqual(self.widget.MENU_W_DEFAULT, POPUP_SIZE_PRESETS["small"]["width"])
+        self.widget.open_menu(pin=True)
+        self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
+
+        # Switch to Medium -> smoothly grows width & height
+        self.widget._select_popup_size("medium")
+        self.assertEqual(self.config.popup_size, "medium")
+        self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
+        exp_m_w, exp_m_br, exp_m_h = self.widget._resolve_popup_dimensions("medium")
+        self.assertEqual(self.widget._current_menu_w, exp_m_w)
+        self.assertEqual(self.widget._current_menu_h, exp_m_h)
+        self.assertEqual(self.widget.MENU_W_BROWSER, exp_m_br)
+
+        # Switch to Big -> grows further and clamps to screen bounds
+        self.widget._select_popup_size("big")
+        self.assertEqual(self.config.popup_size, "big")
+        self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
+        exp_b_w, exp_b_br, exp_b_h = self.widget._resolve_popup_dimensions("big")
+        self.assertEqual(self.widget._current_menu_w, exp_b_w)
+        self.assertEqual(self.widget._current_menu_h, exp_b_h)
+        self.assertEqual(self.widget.MENU_W_BROWSER, exp_b_br)
+
+        # Back to Small
+        self.widget._select_popup_size("small")
+        self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
+        self.assertEqual(self.widget._current_menu_w, POPUP_SIZE_PRESETS["small"]["width"])
+
+    def test_transition_duration_setting_and_instant_mode(self) -> None:
+        self._pump_ms(340)
+        self.widget.open_menu(pin=True)
+        self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
+
+        # Custom duration clamping (0..1000ms)
+        self.widget._var_trans_ms.set("2500")
+        self.widget._apply_custom_transition_ms()
+        self.assertEqual(self.config.transition_duration_ms, 1000)
+
+        self.widget._var_trans_ms.set("-20")
+        self.widget._apply_custom_transition_ms()
+        self.assertEqual(self.config.transition_duration_ms, 0)
+
+        # At 0ms (Instant), switching Chat -> Browser completes synchronously without animating
+        self.widget._switch_view("browser")
+        self.assertFalse(self.widget._resize_animating)
+        self.assertFalse(self.widget._title_skeleton_active)
+        self.assertEqual(self.widget._current_menu_w, self.widget.MENU_W_BROWSER)
+        self.assertEqual(self.widget._title_lbl.cget("text"), "Browser")
+        self.assertTrue(self.widget._browser_view._visible)
+
     def test_smooth_close_disappear_animation_invokes_callback(self) -> None:
         self._pump_ms(320)
         self.widget.open_menu(pin=True)
@@ -245,6 +299,7 @@ class ConcurrentPythonCommandsTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         tmp_dir = Path(self._tmp.name)
         self._store_patches = [
+            patch.object(config_mod, "CONFIG_PATH", tmp_dir / "config.json"),
             patch.object(local_store, "NOTES_PATH", tmp_dir / "notes.json"),
             patch.object(local_store, "REMINDERS_PATH", tmp_dir / "reminders.json"),
             patch.object(local_store, "CLIPBOARD_PATH", tmp_dir / "clipboard_history.json"),
