@@ -671,7 +671,8 @@ class EmbeddedChromiumView(tk.Frame):
         )
 
     def _on_host_configure(self, _event: tk.Event) -> None:
-        self.sync_bounds()
+        if self._visible:
+            self.sync_bounds()
 
     def sync_bounds(self) -> None:
         if not self._ready or not self._ctrl_ptr:

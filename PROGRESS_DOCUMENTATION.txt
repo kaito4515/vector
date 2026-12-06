@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.13.0 | Updated: 2026-12-05
+                   Current Version: v0.13.1 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -437,10 +437,29 @@ overlay, and local Ollama LLM integration.
     test_plugins.py + Custom Plugins tutorial in README.md.
 
 
+[v0.13.1 — 2026-12-06] Smooth Chat <-> Browser Transitions & Widget Appear/Disappear Animations
+  Improved:
+  - Added smooth right-edge-anchored width morphing (392px <-> 480px, cubic
+    ease-out) with a soft cross-fade when switching between Chat/other tabs and
+    the embedded Chromium Browser tab in taskbar_widget.py, deferring WebView2
+    visibility and skipping redundant put_Bounds calls during the morph
+    (browser_app.py) for stutter-free 60fps transitions and clean mid-flight
+    reversals.
+  - Added Win32 layered LWA_COLORKEY | LWA_ALPHA support in win32_utils.py
+    (set_window_alpha + optional alpha in make_window_toolwindow) so the
+    rounded Vector dock pill glides and fades in smoothly on startup without
+    transparent-key flash, and both the dock and popup smoothly fade and glide
+    out on exit via TaskbarWidget.animate_close() + main.py on_quit /
+    WM_DELETE_WINDOW.
+  - Added cancel_all_timers() for clean timer teardown and added
+    test_animations.py covering startup appear, Chat <-> Browser morphing,
+    rapid mid-transition reversal, and smooth close animations.
+
+
 6. VERIFICATION STATUS
 --------------------------------------------------------------------------------
-- 36/36 unit tests passing (test_web_scraper.py, test_nlp_research.py,
+- 41/41 unit tests passing (test_web_scraper.py, test_nlp_research.py,
   test_llm_client.py, test_updater.py, test_browser_speedtest.py,
-  test_security.py, test_plugins.py).
+  test_security.py, test_plugins.py, test_animations.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================

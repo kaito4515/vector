@@ -67,6 +67,7 @@ SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
 GA_ROOT = 2
 LWA_COLORKEY = 0x00000001
+LWA_ALPHA = 0x00000002
 
 SPI_GETWORKAREA = 0x0030
 
@@ -291,7 +292,11 @@ def make_window_click_through(hwnd: int, transparent_rgb: Optional[Tuple[int, in
         pass
 
 
-def make_window_toolwindow(hwnd: int, transparent_rgb: Optional[Tuple[int, int, int]] = None) -> None:
+def make_window_toolwindow(
+    hwnd: int,
+    transparent_rgb: Optional[Tuple[int, int, int]] = None,
+    alpha: Optional[float] = None,
+) -> None:
     """Hide a floating widget from Alt+Tab / taskbar while keeping it interactive."""
     root = get_root_hwnd(hwnd)
     if not root:
@@ -299,13 +304,45 @@ def make_window_toolwindow(hwnd: int, transparent_rgb: Optional[Tuple[int, int, 
     try:
         style = user32.GetWindowLongW(root, GWL_EXSTYLE)
         style |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST
-        if transparent_rgb is not None:
+        if transparent_rgb is not None or alpha is not None:
             style |= WS_EX_LAYERED
         user32.SetWindowLongW(root, GWL_EXSTYLE, style)
+        if transparent_rgb is not None or alpha is not None:
+            colorref = 0
+            flags = 0
+            if transparent_rgb is not None:
+                r, g, b = transparent_rgb
+                colorref = ctypes.c_uint32((b << 16) | (g << 8) | r)
+                flags |= LWA_COLORKEY
+            b_alpha = 255
+            if alpha is not None:
+                b_alpha = max(0, min(255, int(round(float(alpha) * 255.0))))
+                flags |= LWA_ALPHA
+            user32.SetLayeredWindowAttributes(root, colorref, b_alpha, flags)
+    except Exception:
+        pass
+
+
+def set_window_alpha(
+    hwnd: int,
+    alpha: float,
+    transparent_rgb: Optional[Tuple[int, int, int]] = None,
+) -> None:
+    """Set layered window opacity (0.0..1.0) while preserving transparent color key if provided."""
+    root = get_root_hwnd(hwnd)
+    if not root:
+        return
+    try:
+        style = user32.GetWindowLongW(root, GWL_EXSTYLE)
+        if not (style & WS_EX_LAYERED):
+            user32.SetWindowLongW(root, GWL_EXSTYLE, style | WS_EX_LAYERED)
+        b_alpha = max(0, min(255, int(round(float(alpha) * 255.0))))
         if transparent_rgb is not None:
             r, g, b = transparent_rgb
             colorref = ctypes.c_uint32((b << 16) | (g << 8) | r)
-            user32.SetLayeredWindowAttributes(root, colorref, 0, LWA_COLORKEY)
+            user32.SetLayeredWindowAttributes(root, colorref, b_alpha, LWA_COLORKEY | LWA_ALPHA)
+        else:
+            user32.SetLayeredWindowAttributes(root, 0, b_alpha, LWA_ALPHA)
     except Exception:
         pass
 

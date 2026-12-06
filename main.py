@@ -125,7 +125,9 @@ def main() -> None:
         elif not config.hide_on_idle:
             cursor.show("")
 
-    def on_quit() -> None:
+    closing_state = {"started": False}
+
+    def _finalize_quit() -> None:
         w = widget_holder.get("widget")
         if w is not None:
             w.close_browser()
@@ -133,8 +135,29 @@ def main() -> None:
         hotkey_listener.stop()
         runner.cancel()
         cursor.hide_now()
-        root.quit()
-        root.destroy()
+        try:
+            root.quit()
+        except Exception:
+            pass
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+    def on_quit() -> None:
+        if closing_state["started"]:
+            return
+        closing_state["started"] = True
+        hotkey_listener.stop()
+        runner.cancel()
+        cursor.hide_now()
+        w = widget_holder.get("widget")
+        if w is not None:
+            w.animate_close(on_done=_finalize_quit)
+        else:
+            _finalize_quit()
+
+    root.protocol("WM_DELETE_WINDOW", on_quit)
 
     widget = TaskbarWidget(
         root=root,

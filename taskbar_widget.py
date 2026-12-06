@@ -901,8 +901,17 @@ class TaskbarWidget:
         self._menu_closing = False
         self._menu_anim_timer: Optional[str] = None
         self._menu_target_pos: Tuple[int, int] = (0, 0)
+        self._current_menu_w: int = self.MENU_W_DEFAULT
+        self._menu_alpha: float = 1.0
+        self._resize_anim_timer: Optional[str] = None
+        self._resize_animating: bool = False
+        self._dock_alpha: float = 0.0
+        self._dock_anim_timer: Optional[str] = None
+        self._dock_animating: bool = False
+        self._startup_timers: List[str] = []
+        self._app_closing: bool = False
         self._pinned = False
-        self._active_view: str = "chat"  # "chat" | "settings" | "reminders" | "clipboard"
+        self._active_view: str = "chat"  # "chat" | "browser" | "settings" | "reminders" | "clipboard"
         self._editing_rem_id: Optional[str] = None
         self._attached_file: Optional[str] = None
         self._dock_hovered = False
@@ -938,14 +947,13 @@ class TaskbarWidget:
         self._apply_theme_to_ui()
         if getattr(self.config, "rgb_mode", False):
             self._start_rgb_loop()
-        # Position at bottom-right BEFORE showing so the dock never flashes at a default cascade spot
-        self._sync_to_taskbar(force=True)
-        self.dock.deiconify()
-        self.dock.update_idletasks()
-        self._sync_to_taskbar(force=True)
+        # Position at bottom-right BEFORE showing, then smoothly fade + glide in
+        self._animate_dock_appear()
         # Re-anchor once Explorer/DPI settles on Windows startup
-        self.root.after(180, lambda: self._sync_to_taskbar(force=True))
-        self.root.after(1000, lambda: self._sync_to_taskbar(force=True))
+        self._startup_timers = [
+            self.root.after(420, lambda: self._sync_to_taskbar(force=True)),
+            self.root.after(1000, lambda: self._sync_to_taskbar(force=True)),
+        ]
         self._start_taskbar_tracker()
 
     # ------------------------------------------------------------------
@@ -1057,7 +1065,11 @@ class TaskbarWidget:
         self._dock_canvas.bind("<Button-1>", self._on_dock_click)
 
         self.dock.update_idletasks()
-        win32_utils.make_window_toolwindow(int(self.dock.winfo_id()), transparent_rgb=(1, 2, 3))
+        win32_utils.make_window_toolwindow(
+            int(self.dock.winfo_id()),
+            transparent_rgb=(1, 2, 3),
+            alpha=0.0,
+        )
 
     def _refresh_dock_visuals(self) -> None:
         if self._dock_hovered or self._menu_open:
@@ -3106,30 +3118,125 @@ class TaskbarWidget:
                 btn.set_colors(BG_HEADER, BG_CARD, TEXT_MUTED, TEXT_MAIN)
                 btn.set_active(False)
 
+    def _cancel_resize_anim(self) -> None:
+        if self._resize_anim_timer is not None:
+            try:
+                self.root.after_cancel(self._resize_anim_timer)
+            except Exception:
+                pass
+            self._resize_anim_timer = None
+        self._resize_animating = False
+
+    def _animate_menu_transition(self, start_w: int, target_w: int, target_view: str) -> None:
+        """Smoothly morph popup width (right-edge anchored) and softly cross-fade view swaps."""
+        self._cancel_resize_anim()
+        if self._app_closing or not self._menu_open or self._menu_closing:
+            return
+
+        if start_w != target_w:
+            self._resize_animating = True
+            total_steps = 14
+            base_alpha = 0.88
+
+            def _step_resize(step: int = 1) -> None:
+                if self._app_closing or not self._menu_open or self._menu_closing:
+                    self._resize_anim_timer = None
+                    self._resize_animating = False
+                    return
+                t = step / total_steps
+                ease = 1.0 - (1.0 - t) ** 3
+                cur_w = int(round(start_w + (target_w - start_w) * ease))
+                self._current_menu_w = cur_w
+                cur_mx, cur_my = self._compute_menu_pos(cur_w)
+                self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
+                fade_t = min(1.0, step / 6.0)
+                self._menu_alpha = base_alpha + (1.0 - base_alpha) * fade_t
+                try:
+                    self.menu.attributes("-alpha", self._menu_alpha)
+                except Exception:
+                    pass
+                if step < total_steps:
+                    self._resize_anim_timer = self.root.after(14, lambda: _step_resize(step + 1))
+                else:
+                    self._resize_anim_timer = None
+                    self._resize_animating = False
+                    self._current_menu_w = target_w
+                    end_mx, end_my = self._compute_menu_pos(target_w)
+                    self._menu_target_pos = (end_mx, end_my)
+                    self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
+                    self._menu_alpha = 1.0
+                    try:
+                        self.menu.attributes("-alpha", 1.0)
+                    except Exception:
+                        pass
+                    self.menu.update_idletasks()
+                    win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                    if self._active_view == "browser" and self._menu_open and not self._menu_closing:
+                        self._browser_view.set_visible(True)
+                    elif self._active_view == "chat":
+                        self._scroll_chat_to_bottom()
+
+            _step_resize(1)
+        else:
+            # Subtle micro-fade for same-width tab changes so all view transitions feel cohesive
+            total_steps = 6
+            base_alpha = 0.90
+
+            def _step_fade(step: int = 1) -> None:
+                if self._app_closing or not self._menu_open or self._menu_closing:
+                    self._resize_anim_timer = None
+                    return
+                t = step / total_steps
+                ease = 1.0 - (1.0 - t) ** 2
+                self._menu_alpha = base_alpha + (1.0 - base_alpha) * ease
+                try:
+                    self.menu.attributes("-alpha", self._menu_alpha)
+                except Exception:
+                    pass
+                if step < total_steps:
+                    self._resize_anim_timer = self.root.after(13, lambda: _step_fade(step + 1))
+                else:
+                    self._resize_anim_timer = None
+                    self._menu_alpha = 1.0
+                    try:
+                        self.menu.attributes("-alpha", 1.0)
+                    except Exception:
+                        pass
+                    if target_view == "chat" and self._active_view == "chat":
+                        self._scroll_chat_to_bottom()
+
+            _step_fade(1)
+
     def _switch_view(self, target: str) -> None:
+        if self._app_closing:
+            return
+        desired_w = self.MENU_W_BROWSER if target == "browser" else self.MENU_W_DEFAULT
+        if (
+            target == self._active_view
+            and self._current_menu_w == desired_w
+            and not self._resize_animating
+        ):
+            if target == "browser" and self._menu_open and not self._menu_closing and not self._menu_animating:
+                self._browser_view.ensure_started()
+                self._browser_view.set_visible(True)
+            return
+
         self._hide_slash_popup()
-        if hasattr(self, "_browser_view") and target != "browser":
+        self._cancel_resize_anim()
+        if hasattr(self, "_browser_view"):
             self._browser_view.set_visible(False)
         for v in (self._chat_view, self._browser_view, self._settings_view, self._reminders_view, self._clipboard_view):
             v.pack_forget()
 
         self._active_view = target
         self._editing_rem_id = None
-
-        # Use a slightly wider viewport on the Browser tab so pages fit cleanly without horizontal scrolling
-        desired_w = self.MENU_W_BROWSER if target == "browser" else self.MENU_W_DEFAULT
-        if self.MENU_W != desired_w:
-            self.MENU_W = desired_w
-            self._sync_to_taskbar(force=True)
+        self.MENU_W = desired_w
 
         if target == "browser":
             self._pinned = True
             self._browser_view.pack(fill="both", expand=True)
             self._title_lbl.configure(text="Browser")
-            self.menu.update_idletasks()
-            self._browser_view.set_visible(True)
             self._browser_view.ensure_started()
-            self._browser_view.sync_bounds()
         elif target == "settings":
             self._settings_view.pack(fill="both", expand=True)
             self._settings_canvas.yview_moveto(0.0)
@@ -3149,12 +3256,25 @@ class TaskbarWidget:
             self._title_lbl.configure(text="Vector")
 
         self._update_nav_tabs()
+        self._menu_target_pos = self._compute_menu_pos(desired_w)
+
+        if self._menu_open and not self._menu_closing and not self._menu_animating:
+            self._animate_menu_transition(self._current_menu_w, desired_w, target)
+        else:
+            self._current_menu_w = desired_w
+            if not self._menu_animating:
+                mx, my = self._menu_target_pos
+                self.menu.geometry(f"{desired_w}x{self.menu_h}+{mx}+{my}")
 
     def open_browser_tab(self, target: str = "") -> None:
         """Thread-safe: open Vector popup on the embedded Chromium Browser tab and load target."""
         def _ui() -> None:
-            self.open_menu(pin=True)
-            self._switch_view("browser")
+            if not self._menu_open or self._menu_closing:
+                self._switch_view("browser")
+                self.open_menu(pin=True)
+            else:
+                self._pinned = True
+                self._switch_view("browser")
             if target:
                 self._browser_view.navigate(target)
         try:
@@ -3163,12 +3283,33 @@ class TaskbarWidget:
             pass
 
     def close_browser(self) -> None:
-        """Cleanly dispose embedded Chromium WebView2 resources on shutdown."""
+        """Cleanly dispose embedded Chromium WebView2 resources and pending timers on shutdown."""
+        self.cancel_all_timers()
         if hasattr(self, "_browser_view"):
             try:
                 self._browser_view.close()
             except Exception:
                 pass
+
+    def cancel_all_timers(self) -> None:
+        """Cancel all active Tk after() timers owned by the widget."""
+        self._cancel_timers()
+        self._cancel_menu_anim()
+        self._cancel_resize_anim()
+        for tid in self._startup_timers:
+            try:
+                self.root.after_cancel(tid)
+            except Exception:
+                pass
+        self._startup_timers.clear()
+        for attr in ("_dock_anim_timer", "_track_timer", "_pulse_timer", "_rgb_timer"):
+            tid = getattr(self, attr, None)
+            if tid is not None:
+                try:
+                    self.root.after_cancel(tid)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
 
     def _format_custom_sound_label(self) -> str:
         if self.config.notif_sound == "custom" and self.config.notif_sound_path:
@@ -3502,9 +3643,9 @@ class TaskbarWidget:
 
         self._track_timer = self.root.after(35, _tick)
 
-    def _sync_to_taskbar(self, force: bool = False) -> bool:
+    def _compute_dock_target_pos(self) -> Tuple[int, int]:
         sw, sh = win32_utils.get_screen_size()
-        tb_l, tb_t, tb_r, tb_b = win32_utils.get_taskbar_rect()
+        tb_l, tb_t, _tb_r, _tb_b = win32_utils.get_taskbar_rect()
 
         margin_x = 12
         margin_y = 8
@@ -3522,7 +3663,144 @@ class TaskbarWidget:
 
         dx = max(8, min(sw - self.DOCK_W - 8, int(dx)))
         dy = max(8, min(sh - self.DOCK_H - 8, int(dy)))
-        pos = (dx, dy)
+        return (dx, dy)
+
+    def _compute_menu_pos(self, width: Optional[int] = None) -> Tuple[int, int]:
+        sw, _sh = win32_utils.get_screen_size()
+        margin_x = 12
+        w = int(width if width is not None else self.MENU_W)
+        dx, dy = self._last_dock_pos or self._compute_dock_target_pos()
+        mx = max(8, min(sw - w - margin_x, dx + self.DOCK_W - w))
+        my = max(8, dy - self.menu_h - 10)
+        return (int(mx), int(my))
+
+    def _animate_dock_appear(self) -> None:
+        """Smoothly fade and glide the floating Vector dock pill into the bottom-right corner on startup."""
+        dx, dy = self._compute_dock_target_pos()
+        self._last_dock_pos = (dx, dy)
+        self._menu_target_pos = self._compute_menu_pos(self.MENU_W)
+        start_offset = 16
+        self._dock_animating = True
+        self._dock_alpha = 0.0
+
+        self.dock.geometry(f"{self.DOCK_W}x{self.DOCK_H}+{dx}+{dy + start_offset}")
+        self.dock.deiconify()
+        self.dock.update_idletasks()
+        hwnd = int(self.dock.winfo_id())
+        win32_utils.set_window_alpha(hwnd, 0.0, transparent_rgb=(1, 2, 3))
+        win32_utils.keep_window_topmost(hwnd)
+
+        total_steps = 16
+
+        def _step_appear(step: int = 1) -> None:
+            if self._app_closing:
+                self._dock_anim_timer = None
+                return
+            t = step / total_steps
+            ease = 1.0 - (1.0 - t) ** 3
+            cur_y = int(round(dy + start_offset * (1.0 - ease)))
+            self._dock_alpha = min(1.0, ease)
+            try:
+                self.dock.geometry(f"{self.DOCK_W}x{self.DOCK_H}+{dx}+{cur_y}")
+                win32_utils.set_window_alpha(hwnd, self._dock_alpha, transparent_rgb=(1, 2, 3))
+            except Exception:
+                pass
+            if step < total_steps:
+                self._dock_anim_timer = self.root.after(15, lambda: _step_appear(step + 1))
+            else:
+                self._dock_anim_timer = None
+                self._dock_animating = False
+                self._dock_alpha = 1.0
+                try:
+                    win32_utils.set_window_alpha(hwnd, 1.0, transparent_rgb=(1, 2, 3))
+                except Exception:
+                    pass
+                self._sync_to_taskbar(force=True)
+
+        self._dock_anim_timer = self.root.after(15, lambda: _step_appear(1))
+
+    def animate_close(self, on_done: Callable[[], None]) -> None:
+        """Smoothly fade and glide out the widget (and open popup) before shutting down."""
+        if self._app_closing:
+            return
+        self._app_closing = True
+        self.cancel_all_timers()
+
+        self._hide_slash_popup()
+        if hasattr(self, "_browser_view"):
+            self._browser_view.set_visible(False)
+
+        self._dock_animating = True
+        self._menu_animating = True
+        self._menu_closing = True
+        menu_was_visible = False
+        try:
+            menu_was_visible = bool(self._menu_open or self.menu.state() == "normal")
+        except Exception:
+            menu_was_visible = self._menu_open
+        self._menu_open = False
+        self._pinned = False
+
+        try:
+            dx, dy = int(self.dock.winfo_x()), int(self.dock.winfo_y())
+        except Exception:
+            dx, dy = self._last_dock_pos or self._compute_dock_target_pos()
+
+        start_dock_alpha = max(0.05, float(self._dock_alpha))
+        dock_hwnd = int(self.dock.winfo_id())
+
+        mx, my, mw = self._menu_target_pos[0], self._menu_target_pos[1], self._current_menu_w
+        start_menu_alpha = max(0.05, float(self._menu_alpha))
+        if menu_was_visible:
+            try:
+                mx = int(self.menu.winfo_x())
+                my = int(self.menu.winfo_y())
+                mw = max(200, int(self.menu.winfo_width()))
+            except Exception:
+                pass
+
+        total_steps = 14
+
+        def _step_close(step: int = 1) -> None:
+            t = step / total_steps
+            ease_alpha = t * t * (3.0 - 2.0 * t)
+            ease_slide = t * t
+            cur_dock_alpha = max(0.0, start_dock_alpha * (1.0 - ease_alpha))
+            cur_dy = int(round(dy + 14 * ease_slide))
+            try:
+                self.dock.geometry(f"{self.DOCK_W}x{self.DOCK_H}+{dx}+{cur_dy}")
+                win32_utils.set_window_alpha(dock_hwnd, cur_dock_alpha, transparent_rgb=(1, 2, 3))
+            except Exception:
+                pass
+            if menu_was_visible:
+                cur_menu_alpha = max(0.0, start_menu_alpha * (1.0 - ease_alpha))
+                cur_my = int(round(my + 16 * ease_slide))
+                try:
+                    self.menu.geometry(f"{mw}x{self.menu_h}+{mx}+{cur_my}")
+                    self.menu.attributes("-alpha", cur_menu_alpha)
+                except Exception:
+                    pass
+            if step < total_steps:
+                self._dock_anim_timer = self.root.after(14, lambda: _step_close(step + 1))
+            else:
+                self._dock_anim_timer = None
+                try:
+                    self.menu.withdraw()
+                except Exception:
+                    pass
+                try:
+                    self.dock.withdraw()
+                except Exception:
+                    pass
+                on_done()
+
+        _step_close(1)
+
+    def _sync_to_taskbar(self, force: bool = False) -> bool:
+        if self._dock_animating or self._app_closing:
+            return False
+
+        pos = self._compute_dock_target_pos()
 
         actual_pos: Optional[Tuple[int, int]] = None
         try:
@@ -3537,10 +3815,10 @@ class TaskbarWidget:
         self.dock.geometry(f"{self.DOCK_W}x{self.DOCK_H}+{pos[0]}+{pos[1]}")
         win32_utils.keep_window_topmost(int(self.dock.winfo_id()))
 
-        mx = max(8, min(sw - self.MENU_W - margin_x, pos[0] + self.DOCK_W - self.MENU_W))
-        my = max(8, pos[1] - self.menu_h - 10)
-        self._menu_target_pos = (int(mx), int(my))
-        if not self._menu_animating:
+        mx, my = self._compute_menu_pos(self.MENU_W)
+        self._menu_target_pos = (mx, my)
+        if not self._menu_animating and not self._resize_animating:
+            self._current_menu_w = self.MENU_W
             self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{my}")
         if self._menu_open:
             win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
@@ -3748,20 +4026,28 @@ class TaskbarWidget:
             pass
 
     def open_menu(self, pin: bool = False) -> None:
+        if self._app_closing:
+            return
         self._sync_to_taskbar(force=True)
         if pin:
             self._pinned = True
         if not self._menu_open or self._menu_closing:
+            was_closing = self._menu_closing
             self._cancel_menu_anim()
+            self._cancel_resize_anim()
             self._menu_closing = False
             self._menu_open = True
             self._menu_animating = True
             self._refresh_dock_visuals()
 
-            mx, my = self._menu_target_pos
-            start_y = my + 18
+            self._current_menu_w = self.MENU_W
+            mx, my = self._compute_menu_pos(self.MENU_W)
+            self._menu_target_pos = (mx, my)
+            start_alpha = self._menu_alpha if was_closing else 0.0
+            start_y = my + int(round(18 * (1.0 - start_alpha)))
+            self._menu_alpha = start_alpha
             try:
-                self.menu.attributes("-alpha", 0.0)
+                self.menu.attributes("-alpha", start_alpha)
             except Exception:
                 pass
             self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{start_y}")
@@ -3770,25 +4056,33 @@ class TaskbarWidget:
             win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
             self._scroll_chat_to_bottom()
 
-            total_steps = 10
+            total_steps = 12
 
             def _step_in(step: int = 1) -> None:
-                if self._menu_closing or not self._menu_open:
+                if self._menu_closing or not self._menu_open or self._app_closing:
                     return
                 t = step / total_steps
                 ease = 1.0 - (1.0 - t) ** 3
-                cur_y = int(round(start_y - 18 * ease))
-                self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{cur_y}")
+                cur_w = self._current_menu_w
+                cur_mx, cur_my_target = self._compute_menu_pos(cur_w)
+                cur_y = int(round(start_y + (cur_my_target - start_y) * ease))
+                self._menu_alpha = min(1.0, start_alpha + (1.0 - start_alpha) * ease)
+                self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_y}")
                 try:
-                    self.menu.attributes("-alpha", min(1.0, ease))
+                    self.menu.attributes("-alpha", self._menu_alpha)
                 except Exception:
                     pass
                 if step < total_steps:
-                    self._menu_anim_timer = self.root.after(15, lambda: _step_in(step + 1))
+                    self._menu_anim_timer = self.root.after(14, lambda: _step_in(step + 1))
                 else:
                     self._menu_anim_timer = None
                     self._menu_animating = False
-                    self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{my}")
+                    end_w = self.MENU_W
+                    self._current_menu_w = end_w
+                    end_mx, end_my = self._compute_menu_pos(end_w)
+                    self._menu_target_pos = (end_mx, end_my)
+                    self.menu.geometry(f"{end_w}x{self.menu_h}+{end_mx}+{end_my}")
+                    self._menu_alpha = 1.0
                     try:
                         self.menu.attributes("-alpha", 1.0)
                     except Exception:
@@ -3796,6 +4090,7 @@ class TaskbarWidget:
                     win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
                     self._scroll_chat_to_bottom()
                     if self._active_view == "browser" and hasattr(self, "_browser_view"):
+                        self.menu.update_idletasks()
                         self._browser_view.set_visible(True)
 
             _step_in(1)
@@ -3804,6 +4099,8 @@ class TaskbarWidget:
             self._input_text.focus_set()
 
     def close_menu(self, force: bool = False) -> None:
+        if self._app_closing:
+            return
         if not force and self._pinned:
             return
         self._hide_slash_popup()
@@ -3813,33 +4110,42 @@ class TaskbarWidget:
         if not self._menu_open or self._menu_closing:
             return
         self._cancel_menu_anim()
+        self._cancel_resize_anim()
         self._menu_open = False
         self._menu_closing = True
         self._menu_animating = True
         self._refresh_dock_visuals()
 
-        mx, my = self._menu_target_pos
-        total_steps = 8
+        cur_w = self._current_menu_w
+        mx, my = self._compute_menu_pos(cur_w)
+        start_alpha = max(0.05, float(self._menu_alpha))
+        total_steps = 10
 
         def _step_out(step: int = 1) -> None:
-            if self._menu_open or not self._menu_closing:
+            if self._menu_open or not self._menu_closing or self._app_closing:
                 return
             t = step / total_steps
-            ease = t * t
-            cur_y = int(round(my + 16 * ease))
-            self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{cur_y}")
+            ease_slide = t * t
+            ease_alpha = t * t * (3.0 - 2.0 * t)
+            cur_y = int(round(my + 16 * ease_slide))
+            self._menu_alpha = max(0.0, start_alpha * (1.0 - ease_alpha))
+            self.menu.geometry(f"{cur_w}x{self.menu_h}+{mx}+{cur_y}")
             try:
-                self.menu.attributes("-alpha", max(0.0, 1.0 - ease))
+                self.menu.attributes("-alpha", self._menu_alpha)
             except Exception:
                 pass
             if step < total_steps:
-                self._menu_anim_timer = self.root.after(14, lambda: _step_out(step + 1))
+                self._menu_anim_timer = self.root.after(13, lambda: _step_out(step + 1))
             else:
                 self._menu_anim_timer = None
                 self._menu_animating = False
                 self._menu_closing = False
+                self._menu_alpha = 1.0
                 self.menu.withdraw()
-                self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{my}")
+                self._current_menu_w = self.MENU_W
+                end_mx, end_my = self._compute_menu_pos(self.MENU_W)
+                self._menu_target_pos = (end_mx, end_my)
+                self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{end_mx}+{end_my}")
                 try:
                     self.menu.attributes("-alpha", 1.0)
                 except Exception:
