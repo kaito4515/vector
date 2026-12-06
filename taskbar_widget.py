@@ -8,7 +8,7 @@ from pathlib import Path
 import random
 import time
 import tkinter as tk
-from tkinter import colorchooser, filedialog
+from tkinter import colorchooser, filedialog, font as tkfont
 from typing import Callable, Dict, List, Optional, Tuple
 
 from config import AgentConfig, COLOR_PRESETS, POPUP_SIZE_PRESETS, TRANSITION_PRESETS, normalize_hex_color
@@ -1150,39 +1150,50 @@ class TaskbarWidget:
         )
         self._title_lbl.pack(side="left")
 
+        # Measure '● Working' at live DPI so the fixed status pill never clips on either side
+        try:
+            _pill_font = tkfont.Font(root=self.root, family="Segoe UI Semibold", size=8)
+            self._status_pill_w = max(80, int(_pill_font.measure("● Working")) + 20)
+            self._status_pill_h = max(22, int(_pill_font.metrics("linespace")) + 6)
+        except Exception:
+            self._status_pill_w = 84
+            self._status_pill_h = 22
+        self._header_skel_w = 70 + self._status_pill_w
+
         # Sleek rounded skeleton placeholder covering BOTH the tab title and status pill during transitions
         self._title_skeleton = tk.Canvas(
             left_h,
-            width=136,
-            height=20,
+            width=self._header_skel_w,
+            height=self._status_pill_h,
             bg=BG_HEADER,
             highlightthickness=0,
             bd=0,
         )
+        _sh = self._status_pill_h
         self._title_skel_bg = _draw_rounded_rect(
-            self._title_skeleton, 1, 2, 63, 18, r=7, fill=BG_CARD, outline=""
+            self._title_skeleton, 1, 2, 63, _sh - 2, r=7, fill=BG_CARD, outline=""
         )
         self._title_skel_bar = _draw_rounded_rect(
-            self._title_skeleton, 9, 7, 42, 13, r=3, fill=BG_CARD_HOVER, outline=""
+            self._title_skeleton, 9, _sh // 2 - 3, 42, _sh // 2 + 3, r=3, fill=BG_CARD_HOVER, outline=""
         )
         self._status_skel_bg = _draw_rounded_rect(
-            self._title_skeleton, 70, 1, 135, 19, r=8, fill=BG_CARD, outline=""
+            self._title_skeleton, 70, 1, self._header_skel_w - 1, _sh - 1, r=8, fill=BG_CARD, outline=""
         )
         self._status_skel_dot = self._title_skeleton.create_oval(
-            80, 7, 86, 13, fill=BG_CARD_HOVER, outline=""
+            80, _sh // 2 - 3, 86, _sh // 2 + 3, fill=BG_CARD_HOVER, outline=""
         )
         self._status_skel_bar = _draw_rounded_rect(
-            self._title_skeleton, 91, 7, 124, 13, r=3, fill=BG_CARD_HOVER, outline=""
+            self._title_skeleton, 91, _sh // 2 - 3, self._header_skel_w - 11, _sh // 2 + 3, r=3, fill=BG_CARD_HOVER, outline=""
         )
 
-        # Fixed-width status pill so 'Idle' <-> 'Working' never shifts or pushes header buttons
-        self._status_pill = tk.Frame(left_h, bg=BG_CARD, width=66, height=20)
+        # Fixed-width status pill (DPI-measured) so 'Idle' <-> 'Working' never clips or shifts header buttons
+        self._status_pill = tk.Frame(left_h, bg=BG_CARD, width=self._status_pill_w, height=self._status_pill_h)
         self._status_pill.pack(side="left", padx=(6, 0))
         self._status_pill.pack_propagate(False)
-        status_inner = tk.Frame(self._status_pill, bg=BG_CARD)
-        status_inner.place(relx=0.5, rely=0.5, anchor="center")
+        self._status_inner = tk.Frame(self._status_pill, bg=BG_CARD)
+        self._status_inner.place(relx=0.5, rely=0.5, anchor="center")
         self._status_dot_lbl = tk.Label(
-            status_inner,
+            self._status_inner,
             text="●",
             fg=self._accent,
             bg=BG_CARD,
@@ -1190,14 +1201,14 @@ class TaskbarWidget:
         )
         self._status_dot_lbl.pack(side="left", padx=(0, 3))
         self._status_text_lbl = tk.Label(
-            status_inner,
+            self._status_inner,
             text="Idle",
             fg=TEXT_MAIN,
             bg=BG_CARD,
             font=("Segoe UI Semibold", 8),
         )
         self._status_text_lbl.pack(side="left")
-        for _w in (self._status_pill, status_inner, self._status_dot_lbl, self._status_text_lbl):
+        for _w in (self._status_pill, self._status_inner, self._status_dot_lbl, self._status_text_lbl):
             _w.bind("<Button-1>", self._on_status_pill_click)
 
         txt_mode = self.config.use_text_labels
@@ -3412,7 +3423,7 @@ class TaskbarWidget:
             self._title_lbl.pack_forget()
             self._status_pill.pack_forget()
             show_status = not bool(getattr(self.config, "use_text_labels", False))
-            self._title_skeleton.configure(width=136 if show_status else 64, bg=BG_HEADER)
+            self._title_skeleton.configure(width=self._header_skel_w if show_status else 64, bg=BG_HEADER)
             bg_col = _lerp_hex(BG_CARD, BG_CARD_HOVER, shimmer * 0.65)
             bar_col = _lerp_hex(BG_CARD_HOVER, BORDER_SUBTLE, 0.35 + shimmer * 0.45)
             self._title_skeleton.itemconfigure(self._title_skel_bg, fill=bg_col)

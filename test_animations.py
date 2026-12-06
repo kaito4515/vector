@@ -190,6 +190,8 @@ class AnimationTests(unittest.TestCase):
 
         self.assertEqual(w_pill_idle, w_pill_working)
         self.assertEqual(x_idle, x_working)
+        # Ensure '● Working' fits cleanly inside the pill with margin on both sides (never clipped!)
+        self.assertGreaterEqual(w_pill_working, self.widget._status_inner.winfo_reqwidth() + 6)
 
     def test_browser_tab_does_not_force_pin_and_hides_when_not_hovered(self) -> None:
         self._pump_ms(320)

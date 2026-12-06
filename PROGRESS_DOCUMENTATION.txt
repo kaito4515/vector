@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.2 | Updated: 2026-12-06
+                   Current Version: v0.15.3 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -532,6 +532,15 @@ overlay, and local Ollama LLM integration.
   - Guarded _apply_theme_to_ui() against repacking _status_pill while
     _title_skeleton_active is True, and smoothly faded both title and status
     pill text back in together via _fade_header_elements() once settled.
+
+
+[v0.15.3 — 2026-12-06] DPI-Measured Status Pill Width (No Side Clipping)
+  Fixed:
+  - Measured "● Working" dynamically at live DPI with tkinter.font.Font in
+    taskbar_widget.py (+20px horizontal and +6px vertical padding, matched by
+    the status skeleton box) so the fixed-width status pill never clips on
+    either side at any Windows DPI scaling while keeping header buttons steady.
+  - Added a width-vs-reqwidth non-clipping assertion in test_animations.py.
 
 
 6. VERIFICATION STATUS
