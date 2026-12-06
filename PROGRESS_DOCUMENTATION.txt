@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.1 | Updated: 2026-12-06
+                   Current Version: v0.15.2 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -521,6 +521,17 @@ overlay, and local Ollama LLM integration.
     title back in (preserving scroll position in Settings).
   - Updated test_animations.py to assert live widgets stay unpacked during
     popup resize and restore cleanly afterward.
+
+
+[v0.15.2 — 2026-12-06] Skeleton Status Pill During Transitions & Resizes
+  Fixed:
+  - Extended _title_skeleton in taskbar_widget.py to replace BOTH the tab title
+    and the Idle/Working status pill with side-by-side pulsing rounded skeleton
+    pills during tab switches and popup resizes, preventing the status pill
+    from clipping, disappearing, or glitching mid-resize.
+  - Guarded _apply_theme_to_ui() against repacking _status_pill while
+    _title_skeleton_active is True, and smoothly faded both title and status
+    pill text back in together via _fade_header_elements() once settled.
 
 
 6. VERIFICATION STATUS

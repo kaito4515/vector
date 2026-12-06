@@ -237,15 +237,17 @@ class AnimationTests(unittest.TestCase):
         self.widget.open_menu(pin=True)
         self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
 
-        # Switch to Medium -> hides live tab during resize (no button/text jitter), then restores it cleanly
+        # Switch to Medium -> hides live tab & status pill into skeleton during resize, then restores both cleanly
         self.widget._select_popup_size("medium")
         self.assertEqual(self.config.popup_size, "medium")
         self.assertTrue(self.widget._resize_animating)
         self.assertTrue(self.widget._title_skeleton_active)
         self.assertFalse(bool(self.widget._chat_view.winfo_manager()))
+        self.assertFalse(bool(self.widget._status_pill.winfo_manager()))
         self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
         self.assertFalse(self.widget._title_skeleton_active)
         self.assertTrue(bool(self.widget._chat_view.winfo_manager()))
+        self.assertTrue(bool(self.widget._status_pill.winfo_manager()))
         exp_m_w, exp_m_br, exp_m_h = self.widget._resolve_popup_dimensions("medium")
         self.assertEqual(self.widget._current_menu_w, exp_m_w)
         self.assertEqual(self.widget._current_menu_h, exp_m_h)

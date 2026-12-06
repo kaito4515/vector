@@ -1150,20 +1150,29 @@ class TaskbarWidget:
         )
         self._title_lbl.pack(side="left")
 
-        # Sleek rounded skeleton placeholder shown in place of the tab title during view transitions
+        # Sleek rounded skeleton placeholder covering BOTH the tab title and status pill during transitions
         self._title_skeleton = tk.Canvas(
             left_h,
-            width=64,
-            height=18,
+            width=136,
+            height=20,
             bg=BG_HEADER,
             highlightthickness=0,
             bd=0,
         )
         self._title_skel_bg = _draw_rounded_rect(
-            self._title_skeleton, 1, 2, 63, 16, r=7, fill=BG_CARD, outline=""
+            self._title_skeleton, 1, 2, 63, 18, r=7, fill=BG_CARD, outline=""
         )
         self._title_skel_bar = _draw_rounded_rect(
-            self._title_skeleton, 9, 6, 42, 12, r=3, fill=BG_CARD_HOVER, outline=""
+            self._title_skeleton, 9, 7, 42, 13, r=3, fill=BG_CARD_HOVER, outline=""
+        )
+        self._status_skel_bg = _draw_rounded_rect(
+            self._title_skeleton, 70, 1, 135, 19, r=8, fill=BG_CARD, outline=""
+        )
+        self._status_skel_dot = self._title_skeleton.create_oval(
+            80, 7, 86, 13, fill=BG_CARD_HOVER, outline=""
+        )
+        self._status_skel_bar = _draw_rounded_rect(
+            self._title_skeleton, 91, 7, 124, 13, r=3, fill=BG_CARD_HOVER, outline=""
         )
 
         # Fixed-width status pill so 'Idle' <-> 'Working' never shifts or pushes header buttons
@@ -3256,6 +3265,9 @@ class TaskbarWidget:
                 self._title_skeleton.configure(bg=BG_HEADER)
                 self._title_skeleton.itemconfigure(self._title_skel_bg, fill=BG_CARD)
                 self._title_skeleton.itemconfigure(self._title_skel_bar, fill=BG_CARD_HOVER)
+                self._title_skeleton.itemconfigure(self._status_skel_bg, fill=BG_CARD)
+                self._title_skeleton.itemconfigure(self._status_skel_dot, fill=BG_CARD_HOVER)
+                self._title_skeleton.itemconfigure(self._status_skel_bar, fill=BG_CARD_HOVER)
             except Exception:
                 pass
         if hasattr(self, "_transition_canvas"):
@@ -3325,7 +3337,7 @@ class TaskbarWidget:
         # Compact header status pill in text mode so all text tabs fit cleanly
         if txt_mode:
             self._status_pill.pack_forget()
-        elif not self._status_pill.winfo_manager():
+        elif not self._title_skeleton_active and not self._status_pill.winfo_manager():
             self._status_pill.pack(side="left", padx=(6, 0))
 
         # Adjust composer input position when Attach/Send switch between icon & text width
@@ -3375,26 +3387,52 @@ class TaskbarWidget:
         "chat": "Vector",
     }
 
+    def _get_status_pill_colors(self) -> Tuple[str, str]:
+        if self._state == "working":
+            return STATUS_WORK, STATUS_WORK
+        if self._state == "error":
+            return STATUS_ERR, STATUS_ERR
+        return self._accent, TEXT_MAIN
+
+    def _fade_header_elements(self, progress: float) -> None:
+        """Smoothly fade header title and status pill text from header/card bg to full contrast."""
+        u = max(0.0, min(1.0, float(progress)))
+        dot_fg, txt_fg = self._get_status_pill_colors()
+        try:
+            self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
+            self._status_dot_lbl.configure(fg=_lerp_hex(BG_CARD, dot_fg, u))
+            self._status_text_lbl.configure(fg=_lerp_hex(BG_CARD, txt_fg, u))
+        except Exception:
+            pass
+
     def _show_title_skeleton(self, shimmer: float = 0.0) -> None:
-        """Replace the header tab title with a soft pulsing rounded skeleton pill."""
+        """Replace both the header tab title and Idle/Working pill with clean pulsing skeleton boxes."""
         self._title_skeleton_active = True
         try:
             self._title_lbl.pack_forget()
-            self._title_skeleton.configure(bg=BG_HEADER)
+            self._status_pill.pack_forget()
+            show_status = not bool(getattr(self.config, "use_text_labels", False))
+            self._title_skeleton.configure(width=136 if show_status else 64, bg=BG_HEADER)
             bg_col = _lerp_hex(BG_CARD, BG_CARD_HOVER, shimmer * 0.65)
             bar_col = _lerp_hex(BG_CARD_HOVER, BORDER_SUBTLE, 0.35 + shimmer * 0.45)
             self._title_skeleton.itemconfigure(self._title_skel_bg, fill=bg_col)
             self._title_skeleton.itemconfigure(self._title_skel_bar, fill=bar_col)
+            st_state = "normal" if show_status else "hidden"
+            self._title_skeleton.itemconfigure(self._status_skel_bg, fill=bg_col, state=st_state)
+            self._title_skeleton.itemconfigure(self._status_skel_dot, fill=bar_col, state=st_state)
+            self._title_skeleton.itemconfigure(self._status_skel_bar, fill=bar_col, state=st_state)
             if not self._title_skeleton.winfo_ismapped():
-                if self._status_pill.winfo_manager():
-                    self._title_skeleton.pack(side="left", before=self._status_pill)
-                else:
-                    self._title_skeleton.pack(side="left")
+                self._title_skeleton.pack(side="left")
         except Exception:
             pass
 
-    def _show_title_text(self, view_name: str, fg_color: Optional[str] = None) -> None:
-        """Restore the crisp tab title label in the header."""
+    def _show_title_text(
+        self,
+        view_name: str,
+        fg_color: Optional[str] = None,
+        status_fade: float = 1.0,
+    ) -> None:
+        """Restore the crisp tab title label and status pill in the header."""
         self._title_skeleton_active = False
         try:
             self._title_skeleton.pack_forget()
@@ -3403,10 +3441,14 @@ class TaskbarWidget:
                 fg=fg_color if fg_color is not None else TEXT_MAIN,
             )
             if not self._title_lbl.winfo_ismapped():
-                if self._status_pill.winfo_manager():
-                    self._title_lbl.pack(side="left", before=self._status_pill)
-                else:
-                    self._title_lbl.pack(side="left")
+                self._title_lbl.pack(side="left")
+            if not bool(getattr(self.config, "use_text_labels", False)):
+                if not self._status_pill.winfo_manager():
+                    self._status_pill.pack(side="left", padx=(6, 0))
+                dot_fg, txt_fg = self._get_status_pill_colors()
+                u = max(0.0, min(1.0, float(status_fade)))
+                self._status_dot_lbl.configure(fg=_lerp_hex(BG_CARD, dot_fg, u))
+                self._status_text_lbl.configure(fg=_lerp_hex(BG_CARD, txt_fg, u))
         except Exception:
             pass
 
@@ -3620,12 +3662,9 @@ class TaskbarWidget:
                             self._settings_canvas.yview_moveto(saved_scroll)
                         except Exception:
                             pass
-                    self._show_title_text(active_view, fg_color=BG_HEADER)
+                    self._show_title_text(active_view, fg_color=BG_HEADER, status_fade=0.0)
                 u = _smootherstep((p - 0.80) / 0.20)
-                try:
-                    self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
-                except Exception:
-                    pass
+                self._fade_header_elements(u)
 
             if p < 1.0:
                 self._resize_anim_timer = self.root.after(10, _tick)
@@ -3739,12 +3778,9 @@ class TaskbarWidget:
                     self._menu_target_pos = (end_mx, end_my)
                     self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
                     self._pack_view_content(target_view)
-                    self._show_title_text(target_view, fg_color=BG_HEADER)
+                    self._show_title_text(target_view, fg_color=BG_HEADER, status_fade=0.0)
                 u = _smootherstep((p - 0.78) / 0.22)
-                try:
-                    self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
-                except Exception:
-                    pass
+                self._fade_header_elements(u)
 
             if p < 1.0:
                 self._resize_anim_timer = self.root.after(10, _tick)

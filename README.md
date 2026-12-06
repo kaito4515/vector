@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.15.1`)
+# Vector — Local Desktop AI Agent (`v0.15.2`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -260,6 +260,9 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.15.2` — Skeleton Status Pill During Transitions & Resizes
+* **Fixed**: Replaced the header `● Idle`/`● Working` pill with a matching rounded skeleton pill alongside the title skeleton during tab switches and popup resizes (and guarded live theme/RGB ticks from repacking it mid-transition), then faded both the title and status pill cleanly back in once settled — eliminating status pill disappearing/glitching.
+
 ### `v0.15.1` — Zero-Jitter Popup Resizing (Fade Out → Smooth Resize → Fade In)
 * **Improved**: When resizing the popup (**Small / Medium / Big**) or switching tabs, the active tab now fades out into a clean empty solid panel before the window glides at 60fps with zero button/text reflow jitter, then reveals cleanly at the exact final dimensions (preserving scroll position in Settings).
 
@@ -267,9 +270,6 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 * **Added**: **Popup Size** selector in Settings (**Small** `392×510` default / **Medium** `460×585` / **Big** `540×670`, with matching wider Browser viewports, automatic screen clamping, dynamic chat bubble width, and live animated resizing).
 * **Added**: **Transition Speed** selector in Settings (**Instant** `0ms`, **Fast** `160ms`, **Normal** `280ms`, **Smooth** `420ms`, **Slow** `600ms`, plus custom `0–1000ms` input) controlling tab switches, popup open/close, and dock appear/disappear speed.
 * **Improved**: Upgraded all popup, tab, and dock animations to continuous 60fps wall-clock (`time.perf_counter`) quintic smootherstep easing for silky zero-jerk motion across every transition speed, and made `PillButton` auto-resize cleanly across all popup sizes.
-
-### `v0.14.1` — Solid-Background Tab Transitions (No Color Shift)
-* **Fixed**: Kept popup window opacity locked at `1.0` during tab switches so the panel background color never turns translucent or shifts against desktop windows/wallpaper; tab elements and the tab title now fade cleanly against the solid `BG_PANEL`/`BG_HEADER` surface.
 
 ---
 
