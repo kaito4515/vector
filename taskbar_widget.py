@@ -3194,12 +3194,15 @@ class TaskbarWidget:
         except Exception:
             pass
 
-    def _show_title_text(self, view_name: str) -> None:
+    def _show_title_text(self, view_name: str, fg_color: Optional[str] = None) -> None:
         """Restore the crisp tab title label in the header."""
         self._title_skeleton_active = False
         try:
             self._title_skeleton.pack_forget()
-            self._title_lbl.configure(text=self._VIEW_TITLES.get(view_name, "Vector"))
+            self._title_lbl.configure(
+                text=self._VIEW_TITLES.get(view_name, "Vector"),
+                fg=fg_color if fg_color is not None else TEXT_MAIN,
+            )
             if not self._title_lbl.winfo_ismapped():
                 if self._status_pill.winfo_manager():
                     self._title_lbl.pack(side="left", before=self._status_pill)
@@ -3299,30 +3302,35 @@ class TaskbarWidget:
         start_w: int,
         target_w: int,
     ) -> None:
-        """3-phase tab transition: skeleton title + fade out -> smooth clean morph -> fade in + title."""
+        """3-phase solid-background tab transition: skeleton title + element fade out -> morph -> fade in.
+
+        Keeps window opacity locked at 1.0 so the popup background color never shifts or bleeds through.
+        """
         self._cancel_resize_anim()
         if self._app_closing or not self._menu_open or self._menu_closing:
             return
 
         self._resize_animating = True
+        self._menu_alpha = 1.0
+        try:
+            self.menu.attributes("-alpha", 1.0)
+        except Exception:
+            pass
         self._show_title_skeleton(0.25)
 
-        # If leaving Browser, immediately cover with clean skeleton so bare toolbar/divider lines never flash
-        leaving_browser = prev_view == "browser"
-        if leaving_browser:
-            self._unpack_all_views()
-            self._transition_canvas.pack(fill="both", expand=True)
-            self._draw_body_skeleton("browser", start_w, 0.90)
+        # Immediately swap body to the solid-background transition canvas so outgoing widgets fade cleanly
+        # without ever exposing bare browser toolbar/divider lines or shifting the popup background color.
+        self._unpack_all_views()
+        self._transition_canvas.pack(fill="both", expand=True)
+        self._draw_body_skeleton(prev_view, start_w, 0.90)
 
         # Start Chromium lazily in background if heading to Browser (kept unpacked until Phase 3!)
         if target_view == "browser":
             self._browser_view.ensure_started()
 
-        start_alpha = max(0.65, float(self._menu_alpha))
-        dip_alpha = 0.62
         fade_out_steps = 4
         morph_steps = 9 if start_w != target_w else 2
-        fade_in_steps = 5
+        fade_in_steps = 4
 
         def _phase3_fade_in(step: int = 1) -> None:
             if self._app_closing or not self._menu_open or self._menu_closing:
@@ -3331,9 +3339,8 @@ class TaskbarWidget:
                 return
             t = step / fade_in_steps
             ease = 1.0 - (1.0 - t) ** 3
-            self._menu_alpha = min(1.0, dip_alpha + (1.0 - dip_alpha) * ease)
             try:
-                self.menu.attributes("-alpha", self._menu_alpha)
+                self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, ease))
             except Exception:
                 pass
             if step < fade_in_steps:
@@ -3341,11 +3348,7 @@ class TaskbarWidget:
             else:
                 self._resize_anim_timer = None
                 self._resize_animating = False
-                self._menu_alpha = 1.0
-                try:
-                    self.menu.attributes("-alpha", 1.0)
-                except Exception:
-                    pass
+                self._show_title_text(target_view, fg_color=TEXT_MAIN)
                 self.menu.update_idletasks()
                 win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
                 if self._active_view == "browser" and self._menu_open and not self._menu_closing:
@@ -3366,10 +3369,13 @@ class TaskbarWidget:
             cur_mx, cur_my = self._compute_menu_pos(cur_w)
             self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
 
-            # Soft shimmer on title skeleton + gentle fade-out of body skeleton near the end
+            # Soft shimmer on title skeleton + smooth rise/dissolve of target skeleton on solid BG_PANEL
             shimmer = 0.5 + 0.5 * (1.0 - abs(2.0 * t - 1.0))
             self._show_title_skeleton(shimmer)
-            skel_intensity = max(0.0, 1.0 - max(0.0, (t - 0.65) / 0.35)) * 0.85
+            if t <= 0.65:
+                skel_intensity = 0.20 + 0.65 * (t / 0.65)
+            else:
+                skel_intensity = max(0.0, 0.85 * (1.0 - (t - 0.65) / 0.35))
             self._draw_body_skeleton(target_view, cur_w, skel_intensity)
 
             if step < morph_steps:
@@ -3381,7 +3387,7 @@ class TaskbarWidget:
                 self._menu_target_pos = (end_mx, end_my)
                 self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
                 self._pack_view_content(target_view)
-                self._show_title_text(target_view)
+                self._show_title_text(target_view, fg_color=BG_HEADER)
                 self._resize_anim_timer = self.root.after(14, lambda: _phase3_fade_in(1))
 
         def _phase1_fade_out(step: int = 1) -> None:
@@ -3391,21 +3397,12 @@ class TaskbarWidget:
                 return
             t = step / fade_out_steps
             ease = t * t
-            self._menu_alpha = max(dip_alpha, start_alpha - (start_alpha - dip_alpha) * ease)
-            try:
-                self.menu.attributes("-alpha", self._menu_alpha)
-            except Exception:
-                pass
             self._show_title_skeleton(0.25 + 0.5 * t)
-            if leaving_browser:
-                self._draw_body_skeleton("browser", start_w, 0.90 * (1.0 - 0.35 * t))
+            self._draw_body_skeleton(prev_view, start_w, max(0.15, 0.90 * (1.0 - 0.82 * ease)))
             if step < fade_out_steps:
                 self._resize_anim_timer = self.root.after(14, lambda: _phase1_fade_out(step + 1))
             else:
-                # Outgoing elements have faded out -> replace body with clean target skeleton before morphing
-                self._unpack_all_views()
-                self._transition_canvas.pack(fill="both", expand=True)
-                self._draw_body_skeleton(target_view, start_w, 0.85)
+                self._draw_body_skeleton(target_view, start_w, 0.20)
                 self._resize_anim_timer = self.root.after(14, lambda: _phase2_morph(1))
 
         _phase1_fade_out(1)

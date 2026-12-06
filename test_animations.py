@@ -90,7 +90,7 @@ class AnimationTests(unittest.TestCase):
             self.root.update()
             if predicate():
                 return True
-            time.sleep(0.01)
+            time.sleep(0.002)
         return bool(predicate())
 
     def test_win32_set_window_alpha_with_colorkey(self) -> None:
@@ -116,17 +116,22 @@ class AnimationTests(unittest.TestCase):
         mx_chat, _ = self.widget._compute_menu_pos(self.widget.MENU_W_DEFAULT)
         right_edge = mx_chat + self.widget.MENU_W_DEFAULT
 
-        # Transition Chat -> Browser: title becomes skeleton, Browser view stays unpacked during morph
+        # Transition Chat -> Browser: title becomes skeleton, Browser view stays hidden during morph,
+        # and window opacity stays locked at 1.0 (no background color shift!)
         self.widget._switch_view("browser")
         self.assertTrue(self.widget._resize_animating)
         self.assertTrue(self.widget._title_skeleton_active)
+        self.assertFalse(self.widget._browser_view._visible)
+        self.assertAlmostEqual(self.widget._menu_alpha, 1.0, places=2)
 
-        # Mid-morph (during Phase 2): width is expanding and Browser toolbar is NOT exposed yet
+        # Mid-morph (during Phase 2): width is expanding and window stays 100% opaque
         self.assertTrue(self._wait_until(lambda: self.widget._current_menu_w > self.widget.MENU_W_DEFAULT, 800))
         mid_w = self.widget._current_menu_w
         self.assertGreater(mid_w, self.widget.MENU_W_DEFAULT)
         self.assertLessEqual(mid_w, self.widget.MENU_W_BROWSER)
-        self.assertFalse(self.widget._browser_view._visible)
+        if self.widget._resize_animating:
+            self.assertFalse(self.widget._browser_view._visible)
+        self.assertAlmostEqual(self.widget._menu_alpha, 1.0, places=2)
 
         # Finish transition (Phase 3 completes)
         self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))

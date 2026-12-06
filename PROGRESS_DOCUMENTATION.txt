@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.14.0 | Updated: 2026-12-06
+                   Current Version: v0.14.1 | Updated: 2026-12-06
 ================================================================================
 
 1. OVERVIEW
@@ -482,6 +482,15 @@ overlay, and local Ollama LLM integration.
   - Expanded test_animations.py with regression tests for skeleton transitions,
     fixed header pill layout, Browser hover auto-hide, and concurrent Python
     execution while the AI is thinking.
+
+
+[v0.14.1 — 2026-12-06] Solid-Background Tab Transitions (No Color Shift)
+  Fixed:
+  - Kept popup window opacity locked at 1.0 throughout tab switches in
+    taskbar_widget.py so the dark/light panel background color never turns
+    translucent or shifts against windows/wallpaper behind it.
+  - Faded outgoing/incoming skeleton elements and header title text cleanly
+    via hex color interpolation directly against solid BG_PANEL / BG_HEADER.
 
 
 6. VERIFICATION STATUS
