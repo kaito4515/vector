@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.11 | Updated: 2026-12-07
+                   Current Version: v0.15.12 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -706,3 +706,17 @@ v0.15.11 (2026-12-07) — Ambient Glow Z-Order/Sync Fix & Balanced AI Slang Tone
   while replying in clear, natural English without overusing slang.
 - Updated `test_ambient_glow_setting_and_browser_html_sync` in `test_animations.py`
   (55/55 unit tests passing).
+
+
+v0.15.12 (2026-12-07) — Remove Ambient Gradient Overlay Layer
+--------------------------------------------------------------------------------
+- Removed the Win32 `UpdateLayeredWindow` ambient gradient overlay window
+  (`_ambient_glow_win`, `_sync_ambient_glow`, `_hide_ambient_glow`, and
+  `win32_utils.render_radial_glow_window`) from `taskbar_widget.py` and
+  `win32_utils.py` to keep all popup tabs crisp, lightweight, and free of
+  layered-window Z-order quirks.
+- Removed the `ambient_glow` config option (`config.py`) and Settings toggle
+  while preserving the unscrollable Vector Browser Start Page and its native
+  CSS radial accent glow (`browser_app.py`).
+- Updated `test_animations.py` (`test_browser_start_page_unscrollable_and_clean`;
+  55/55 unit tests passing).

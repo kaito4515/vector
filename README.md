@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.15.11`)
+# Vector — Local Desktop AI Agent (`v0.15.12`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -260,6 +260,10 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.15.12` — Remove Ambient Gradient Overlay Layer
+* **Removed**: Removed the Win32 `UpdateLayeredWindow` ambient gradient overlay (`_ambient_glow_win` / `render_radial_glow_window`) and its **Ambient gradient glow** Settings toggle for cleaner, lighter, zero-Z-order-quirk rendering across Chat, Clipboard, Reminders, and Settings tabs.
+* **Kept**: Preserved the unscrollable Vector Browser Start Page styling (`overflow: hidden`, `overscroll-behavior: none`) with its native CSS radial accent glow.
+
 ### `v0.15.11` — Ambient Glow Z-Order/Sync Fix & Balanced AI Slang Tone
 * **Fixed**: Owned `_ambient_glow_win` and `_body_veil` via `transient(self.menu)` and re-synced the glow in `_sync_to_taskbar()` and after chat focus so the gradient overlay never slips behind the popup when unhovering or typing in chat.
 * **Fixed**: Synchronized the ambient glow slide-in and fade-in frame-by-frame with `open_menu()` (`pos_override` + `alpha_scale`) so it appears simultaneously with the popup instead of popping in late.
@@ -268,9 +272,6 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 ### `v0.15.10` — Deep Security Hardening & Cross-Module Bug Fixes
 * **Security**: Hardened SSRF & redirect protection across `web_scraper.py` and `win32_utils.py` (pre-hop 30x validation blocking loopback/CGNAT `100.64.0.0/10`/alternate IPv4/`ftp://`, DNS check, ephemeral `--incognito` headless profile, 2 MB gzip/deflate decompression cap); stripped API keys on cross-origin LLM redirects and unredacted URL query strings/`__cause__` in `llm_client.py`; blocked Windows NTFS `create_file` extension bypasses (`.`, trailing spaces, `::$DATA` ADS, reserved names); enforced strict LLM action allowlist + shell/hotkey guards; confined `doc_qa` and `list_files` to safe folders; blocked `.git/` dotdot/case-insensitive traversal and spoofed `file_size` ZIP bombs in `updater.py`; sanitized Browser Start Page CSS/JS injection and fixed `find_webview2_dll` / `find_headless_browser` / `find_chromium_binary` / `desktop_shortcut` DLL/CWD binary planting; isolated `llm_api_key` from `PluginAPI.config`; and added Windows password-manager clipboard exclusion markers.
 * **Fixed**: Declared all 64-bit Win32 `ctypes` prototypes at import time (`win32_utils.py`); fixed `_GdiplusStartupInput` `BOOL` ABI mismatch (`mp4_encoder.py`); fixed `NaN` audio crashes & WASAPI buffer unlock (`audio_capture.py`); fixed `close_application("exe")` mass-kill bug and non-BMP Unicode clipboard/typing truncation; made `config.json` and `LocalStore` writes atomic with locks and corrupt-file backups; fixed stale cancellation events, `plan_python_only` UI-thread LLM freeze, RGB mode rebuilding Reminders/Clipboard & restarting hotkey threads 11x/sec, `RoundedBubble` copy timer crash, `close_menu` `_menu_animating` race, WAV scaling OOM, and Windows precision touchpad scrolling (`55/55` unit tests passing).
-
-### `v0.15.9` — Unscrollable Browser Start Page (No White Overscroll Flash)
-* **Fixed**: Locked the Vector Browser Start Page viewport (`height: 100%`, `overflow: hidden`, `overscroll-behavior: none`) and painted `html, body` with `var(--bg)` so scrolling up or down on the start page never scrolls or reveals a white Chromium background.
 
 ---
 

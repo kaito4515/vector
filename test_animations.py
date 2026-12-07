@@ -302,52 +302,14 @@ class AnimationTests(unittest.TestCase):
         self.assertEqual(self.widget._title_lbl.cget("text"), "Browser")
         self.assertTrue(self.widget._browser_view._visible)
 
-    def test_ambient_glow_setting_and_browser_html_sync(self) -> None:
+    def test_browser_start_page_unscrollable_and_clean(self) -> None:
         from browser_app import _build_start_page_html
 
-        # Default config enables ambient glow
-        self.assertTrue(self.config.ambient_glow)
-        html_on = _build_start_page_html(accent="#38BDF8", ambient_glow=True)
-        html_off = _build_start_page_html(accent="#38BDF8", ambient_glow=False)
-        self.assertIn("rgba(56, 189, 248, 0.16)", html_on)
-        self.assertIn("rgba(56, 189, 248, 0.0)", html_off)
-        self.assertIn("overflow: hidden;", html_on)
-        self.assertIn("overscroll-behavior: none;", html_on)
-        self.assertIn("background: var(--bg);", html_on)
-
-        self._pump_ms(320)
-        self.widget.open_menu(pin=True)
-        # Glow must appear immediately with open_menu() (not delayed until after slide-in finishes!)
-        self.assertTrue(self.widget._ambient_glow_visible)
-        self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
-        # Glow stays visible after taskbar sync and chat focus
-        self.widget._sync_to_taskbar(force=True)
-        self.assertTrue(self.widget._ambient_glow_visible)
-
-        # Turning off the Settings toggle hides it immediately
-        self.widget._var_ambient_glow.set(False)
-        self.widget._on_ambient_glow_toggle()
-        self.assertFalse(self.config.ambient_glow)
-        self.assertFalse(self.widget._ambient_glow_visible)
-
-        # Turning it back on restores it on non-Browser tabs
-        self.widget._var_ambient_glow.set(True)
-        self.widget._on_ambient_glow_toggle()
-        self.assertTrue(self.config.ambient_glow)
-        self.assertTrue(self.widget._ambient_glow_visible)
-
-        # Switching to Browser tab hides the overlay (Browser start page renders its own CSS glow)
-        self.config.transition_duration_ms = 0
-        self.widget._switch_view("browser")
-        self.assertFalse(self.widget._ambient_glow_visible)
-
-        # Back to Chat restores it, and closing the popup hides it cleanly
-        self.widget._switch_view("chat")
-        self.assertTrue(self.widget._ambient_glow_visible)
-        self.widget.close_menu(force=True)
-        self.assertFalse(self.widget._ambient_glow_visible)
-        self.assertTrue(self._wait_until(lambda: not self.widget._menu_closing, 1000))
-        self.assertFalse(self.widget._ambient_glow_visible)
+        html = _build_start_page_html(accent="#38BDF8")
+        self.assertIn("overflow: hidden;", html)
+        self.assertIn("overscroll-behavior: none;", html)
+        self.assertIn("background: var(--bg);", html)
+        self.assertFalse(hasattr(self.widget, "_ambient_glow_win"))
 
     def test_smooth_close_disappear_animation_invokes_callback(self) -> None:
         self._pump_ms(320)

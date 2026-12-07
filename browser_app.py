@@ -50,7 +50,6 @@ def _build_start_page_html(
     accent: str = "#38BDF8",
     accent_light: str = "#BAE6FD",
     btn_fg: str = "#082F49",
-    ambient_glow: bool = True,
 ) -> str:
     bg_panel = _sanitize_hex_color(bg_panel, "#0D1117")
     bg_card = _sanitize_hex_color(bg_card, "#161B22")
@@ -63,7 +62,7 @@ def _build_start_page_html(
     ar, ag, ab = _hex_to_rgb_tuple(accent)
     br, bg_g, bb = _hex_to_rgb_tuple(bg_panel, (13, 17, 23))
     is_light = (0.299 * br + 0.587 * bg_g + 0.114 * bb) > 140
-    glow_alpha = (0.14 if is_light else 0.16) if ambient_glow else 0.0
+    glow_alpha = 0.14 if is_light else 0.16
     logo_bg = bg_card if is_light else "#0B0F17"
     shadow_a = 0.12 if is_light else 0.40
     return f"""<!DOCTYPE html>
@@ -576,7 +575,6 @@ class EmbeddedChromiumView(tk.Frame):
         accent: str,
         accent_light: str = "#BAE6FD",
         btn_fg: str = "#082F49",
-        ambient_glow: bool = True,
     ) -> None:
         self._bg_panel = bg_panel
         self._bg_card = bg_card
@@ -586,7 +584,6 @@ class EmbeddedChromiumView(tk.Frame):
         self._accent = accent
         self._accent_light = accent_light
         self._btn_fg = btn_fg
-        self._ambient_glow = bool(ambient_glow)
 
         _CURRENT_THEME.update(
             {
@@ -598,7 +595,6 @@ class EmbeddedChromiumView(tk.Frame):
                 "accent": accent,
                 "accent_light": accent_light,
                 "btn_fg": btn_fg,
-                "ambient_glow": self._ambient_glow,
             }
         )
         try:
@@ -648,7 +644,7 @@ class EmbeddedChromiumView(tk.Frame):
             ar, ag, ab = _hex_to_rgb_tuple(accent)
             br, bg_g, bb = _hex_to_rgb_tuple(bg_panel, (13, 17, 23))
             is_light = (0.299 * br + 0.587 * bg_g + 0.114 * bb) > 140
-            glow_a = (0.14 if is_light else 0.16) if getattr(self, "_ambient_glow", True) else 0.0
+            glow_a = 0.14 if is_light else 0.16
             logo_bg = bg_card if is_light else "#0B0F17"
             shadow_a = 0.12 if is_light else 0.40
             js = (
