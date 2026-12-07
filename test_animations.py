@@ -317,8 +317,11 @@ class AnimationTests(unittest.TestCase):
 
         self._pump_ms(320)
         self.widget.open_menu(pin=True)
+        # Glow must appear immediately with open_menu() (not delayed until after slide-in finishes!)
+        self.assertTrue(self.widget._ambient_glow_visible)
         self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
-        # On Chat tab with ambient_glow=True, the hardware-composited glow overlay is visible
+        # Glow stays visible after taskbar sync and chat focus
+        self.widget._sync_to_taskbar(force=True)
         self.assertTrue(self.widget._ambient_glow_visible)
 
         # Turning off the Settings toggle hides it immediately

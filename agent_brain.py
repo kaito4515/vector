@@ -214,7 +214,7 @@ IMPORTANT RULES:
 3. NEVER use type_text to type a meta-description like "an essay on google docs". Use write_with_me when the user wants you to compose content.
 4. Strip filler words like "about" from research_topic/web_search queries ("research about cats" -> query: "cats").
 5. If you do not know the answer with certainty, or if the provided context/web data does not contain the answer, say clearly: "I don't know." Never guess, fabricate numbers, or make up filler. Example: {"steps": [{"action": "reply", "params": {"message": "I don't know."}, "description": "Honest reply"}]}
-6. Understand casual slang, internet abbreviations (rn, tbh, ngl, wsg, wtf, pls, u, ur, bro, etc.), and profanities naturally without lecturing, scolding, or refusing — focus on the user's actual intent.
+6. Understand casual slang, internet abbreviations, and profanities naturally without lecturing, scolding, or refusing — focus on the user's intent and reply in clear, natural English (only use light slang sparingly when appropriate; never force or overuse it).
 Keep plans concise (1-6 steps) and safe. Never output shell commands.
 """
 
@@ -547,7 +547,8 @@ class LocalAgentBrain:
                 f"{self.config.llm_provider} ({self.config.llm_model}). "
                 "Answer the user's question directly and briefly in plain text.\n"
                 "If the user greets you or calls you Vector, respond as Vector naturally.\n"
-                "Understand casual slang, internet abbreviations (rn, wsg, wyd, wtf, tbh, ngl, bet, bro, etc.), and profanities naturally without lecturing, scolding, or refusing — match their chill tone and focus on what they mean.\n"
+                "Understand casual slang, internet abbreviations, and profanities naturally without lecturing, scolding, or refusing. "
+                "Reply in clear, natural, everyday English — only use light slang sparingly when it genuinely fits, and never force or overuse slang.\n"
                 "If you do not know the answer with certainty, or if the provided context/web data does not "
                 "contain the answer, say clearly: 'I don't know.' Never guess, fabricate numbers, or make up filler.\n"
                 "Examples:\n"
@@ -2045,28 +2046,28 @@ class LocalAgentBrain:
             tod = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
             return random.choice([
                 f"Hey{name_suffix}! Good {tod} — what can I help you with?",
-                f"Yo{name_suffix}! Ready whenever you are.",
-                f"What's good{name_suffix}? Need me to open an app, record your screen, or look something up?",
+                f"Hey{name_suffix}! Ready whenever you are.",
+                f"Hi{name_suffix}! Need me to open an app, record your screen, or look something up?",
             ])
 
         # How are you / status (including slang)
         if re.search(r"\b(how are you|how's it going|hows it going|how are things|whats up|what's up|wsg|wyd|what u doing|what you doing)\b", low):
             return random.choice([
                 f"Running light and local{name_suffix}! What are we working on?",
-                "Chillin' in the corner until you need me. What's up?",
-                "All good over here. What do you need?",
+                "Doing well and ready to help. What do you need?",
+                "All good over here. What can I help you with?",
             ])
 
         # Casual slang acknowledgments & venting / profanity (never scold or lecture)
         if re.fullmatch(r"(?:bet|aight|alright|word|valid|fire|sick|dope|lit|sheesh|no\s+cap|fr|facts|ggs?)", low):
             return random.choice([
-                f"Bet{name_suffix}, let me know whenever you need something else.",
-                "Say less — I'm right here if you need me.",
+                f"Got it{name_suffix} — let me know whenever you need something else.",
+                "Sounds good — I'm right here if you need me.",
             ])
         if re.fullmatch(r"(?:fuck|shit|damn|dammit|bruh+|wtf|smh|ffs|goddamn|crap|hell)", low):
             return random.choice([
                 "Rough moment? Tell me what you need and I'll handle it.",
-                "Felt that. Need me to open something, look something up, or help fix it?",
+                "Got it — need me to open something, look something up, or help fix it?",
             ])
 
         # Called by name directly: "vector", "hey vector", "hi vector"

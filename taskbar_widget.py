@@ -1392,6 +1392,7 @@ class TaskbarWidget:
         # without ever making self.menu translucent (zero desktop bleed-through / background color shift).
         self._body_veil = tk.Toplevel(self.root)
         self._body_veil.overrideredirect(True)
+        self._body_veil.transient(self.menu)
         self._body_veil.attributes("-topmost", True)
         self._body_veil.configure(bg=BG_PANEL)
         self._body_veil.withdraw()
@@ -1402,9 +1403,11 @@ class TaskbarWidget:
         self._body_veil_visible = False
 
         # Hardware-composited per-pixel-alpha radial accent glow overlay over self._body
-        # (matches the Vector Browser start page gradient across Chat, Clipboard, Reminders & Settings).
+        # Owned by self.menu via transient() so Win32 DWM guarantees it NEVER slips behind self.menu
+        # when clicking, typing in chat, focusing, or unhovering.
         self._ambient_glow_win = tk.Toplevel(self.root)
         self._ambient_glow_win.overrideredirect(True)
+        self._ambient_glow_win.transient(self.menu)
         self._ambient_glow_win.attributes("-topmost", True)
         self._ambient_glow_win.withdraw()
         self._ambient_glow_win.update_idletasks()
@@ -3599,7 +3602,12 @@ class TaskbarWidget:
             pass
         self._ambient_glow_visible = False
 
-    def _sync_ambient_glow(self, force: bool = False) -> None:
+    def _sync_ambient_glow(
+        self,
+        force: bool = False,
+        pos_override: Optional[Tuple[int, int, int, int]] = None,
+        alpha_scale: float = 1.0,
+    ) -> None:
         """Render or hide the per-pixel-alpha radial accent glow overlay on non-Browser tabs."""
         if not hasattr(self, "_ambient_glow_win"):
             return
@@ -3614,19 +3622,23 @@ class TaskbarWidget:
             self._hide_ambient_glow()
             return
         try:
-            w = int(self._current_menu_w)
-            h = int(self._current_menu_h)
-            mx, my = self._compute_menu_pos(w, h)
-            bx = mx + 2
-            by = my + 49
-            bw = max(10, w - 4)
-            bh = max(10, h - 51)
-            hx = (self._accent or "#38BDF8").strip().lstrip("#")
-            if len(hx) == 6:
-                rgb = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
+            if pos_override is not None:
+                mx, my, w, h = pos_override
             else:
+                w = int(self._current_menu_w)
+                h = int(self._current_menu_h)
+                mx, my = self._compute_menu_pos(w, h)
+            bx = int(mx) + 2
+            by = int(my) + 49
+            bw = max(10, int(w) - 4)
+            bh = max(10, int(h) - 51)
+            hx = (self._accent or "#38BDF8").strip().lstrip("#")
+            try:
+                rgb = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)) if len(hx) == 6 else (56, 189, 248)
+            except ValueError:
                 rgb = (56, 189, 248)
-            max_alpha = 0.22 if (getattr(self.config, "ui_mode", "dark") == "light") else 0.26
+            base_alpha = 0.22 if (getattr(self.config, "ui_mode", "dark") == "light") else 0.26
+            max_alpha = round(base_alpha * max(0.0, min(1.0, float(alpha_scale))), 4)
             state = (bx, by, bw, bh, rgb, max_alpha)
             if not force and self._ambient_glow_visible and self._ambient_glow_state == state:
                 win32_utils.keep_window_topmost(self._ambient_glow_hwnd)
@@ -4801,6 +4813,8 @@ class TaskbarWidget:
             self.menu.geometry(f"{self.MENU_W}x{self.menu_h}+{mx}+{my}")
         if self._menu_open:
             win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+            if not self._menu_animating and not self._resize_animating:
+                self._sync_ambient_glow()
         return True
 
     def get_notif_anchor(self) -> Tuple[int, int, int, int]:
@@ -5043,6 +5057,8 @@ class TaskbarWidget:
                     self.menu.update_idletasks()
                     self._browser_view.set_visible(True)
                     self._start_browser_hover_watch()
+                else:
+                    self._sync_ambient_glow(force=True)
             else:
                 start_alpha = self._menu_alpha if was_closing else 0.0
                 start_y = my + int(round(18 * (1.0 - start_alpha)))
@@ -5055,6 +5071,12 @@ class TaskbarWidget:
                 self.menu.deiconify()
                 self.menu.attributes("-topmost", True)
                 win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
+                if self._active_view != "browser":
+                    self._sync_ambient_glow(
+                        force=True,
+                        pos_override=(mx, start_y, self.MENU_W, self.menu_h),
+                        alpha_scale=start_alpha,
+                    )
                 self._scroll_chat_to_bottom()
 
                 t0 = time.perf_counter()
@@ -5075,6 +5097,12 @@ class TaskbarWidget:
                         self.menu.attributes("-alpha", self._menu_alpha)
                     except Exception:
                         pass
+                    if self._active_view != "browser":
+                        self._sync_ambient_glow(
+                            force=True,
+                            pos_override=(cur_mx, cur_y, cur_w, cur_h),
+                            alpha_scale=self._menu_alpha,
+                        )
                     if p < 1.0:
                         self._menu_anim_timer = self.root.after(10, _tick_in)
                     else:
@@ -5104,6 +5132,8 @@ class TaskbarWidget:
         if pin and self._active_view == "chat":
             self.menu.focus_force()
             self._input_text.focus_set()
+            if self._ambient_glow_visible:
+                win32_utils.keep_window_topmost(self._ambient_glow_hwnd)
 
     def close_menu(self, force: bool = False) -> None:
         if self._app_closing:

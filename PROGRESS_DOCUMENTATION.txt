@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.10 | Updated: 2026-12-07
+                   Current Version: v0.15.11 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -690,3 +690,19 @@ v0.15.10 (2026-12-07) — Comprehensive Security Audit & Bug Fix Release
     Windows precision touchpad scrolling.
 - Added 6 comprehensive regression test suites in test_security.py (55/55 unit
   tests passing).
+
+
+v0.15.11 (2026-12-07) — Ambient Glow Z-Order/Sync Fix & Balanced AI Slang Tone
+--------------------------------------------------------------------------------
+- Fixed ambient glow overlay slipping behind the popup when unhovering or typing
+  in chat by setting `transient(self.menu)` on `_ambient_glow_win` and
+  `_body_veil` (Win32 owner Z-order guarantee) and re-syncing the glow in
+  `_sync_to_taskbar()` and after chat focus.
+- Fixed ambient glow appearing late compared to the popup by animating
+  `_sync_ambient_glow(pos_override=..., alpha_scale=...)` frame-by-frame inside
+  `open_menu()` (and immediately on `0ms` instant opens).
+- Updated `LLM_SYSTEM_PROMPT`, `_chat_with_local_llm`, and offline conversational
+  replies in `agent_brain.py` so Vector still understands casual slang naturally
+  while replying in clear, natural English without overusing slang.
+- Updated `test_ambient_glow_setting_and_browser_html_sync` in `test_animations.py`
+  (55/55 unit tests passing).
