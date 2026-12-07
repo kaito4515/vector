@@ -107,11 +107,15 @@ def main() -> None:
             w.toggle_menu_from_hotkey()
 
     hotkey_listener = win32_utils.GlobalHotkeyListener(on_trigger=on_hotkey_triggered)
+    active_hotkey = {"val": config.global_hotkey}
     hotkey_listener.start(config.global_hotkey)
 
     def on_config_changed() -> None:
         cursor.refresh_style()
-        hotkey_listener.start(config.global_hotkey)
+        # Only restart the Win32 hotkey thread when the hotkey binding actually changed (prevents RGB 11Hz thrash!)
+        if config.global_hotkey != active_hotkey["val"]:
+            active_hotkey["val"] = config.global_hotkey
+            hotkey_listener.start(config.global_hotkey)
         replay_buffer.reconfigure(
             fps=int(getattr(config, "replay_fps", 12) or 12),
             max_seconds=int(getattr(config, "replay_max_seconds", 60) or 60),
@@ -125,16 +129,32 @@ def main() -> None:
         elif not config.hide_on_idle:
             cursor.show("")
 
-    closing_state = {"started": False}
+    closing_state = {"started": False, "finalized": False}
+    loop_timers: dict[str, str | None] = {"rem": None, "clip": None}
+
+    def _cancel_main_timers() -> None:
+        for k in ("rem", "clip"):
+            tid = loop_timers.get(k)
+            loop_timers[k] = None
+            if tid:
+                try:
+                    root.after_cancel(tid)
+                except Exception:
+                    pass
 
     def _finalize_quit() -> None:
+        if closing_state["finalized"]:
+            return
+        closing_state["finalized"] = True
+        _cancel_main_timers()
         w = widget_holder.get("widget")
         if w is not None:
             w.close_browser()
+        notifier.close_all()
+        cursor.close()
         replay_buffer.stop()
         hotkey_listener.stop()
         runner.cancel()
-        cursor.hide_now()
         try:
             root.quit()
         except Exception:
@@ -148,6 +168,7 @@ def main() -> None:
         if closing_state["started"]:
             return
         closing_state["started"] = True
+        _cancel_main_timers()
         hotkey_listener.stop()
         runner.cancel()
         cursor.hide_now()
@@ -174,6 +195,8 @@ def main() -> None:
     widget_holder["widget"] = widget
 
     # Non-blocking startup auto-detection for local LLM servers (Ollama, LM Studio, llama.cpp, Jan, vLLM, GPT4All, etc.)
+    init_llm_snapshot = (config.llm_provider, config.llm_url, config.llm_model)
+
     def _startup_autodetect_local_llm() -> None:
         if not config.use_local_llm or not is_local_endpoint(config.llm_url):
             return
@@ -181,21 +204,25 @@ def main() -> None:
         if not found:
             return
         # If the currently configured local server is already reachable and has the configured model, keep it.
-        cur_url = (config.llm_url or "").strip().lower().replace("127.0.0.1", "localhost")
-        cur_model = (config.llm_model or "").strip()
+        cur_url = (init_llm_snapshot[1] or "").strip().lower().replace("127.0.0.1", "localhost")
+        cur_model = (init_llm_snapshot[2] or "").strip()
         for item in found:
             item_url = str(item["url"]).strip().lower().replace("127.0.0.1", "localhost")
             if item_url == cur_url:
                 models = item.get("models") or []
                 if not models or cur_model in models or f"{cur_model}:latest" in models:
                     return
-                # Same server is running, but user's default model isn't installed -> pick first installed model
                 best = item
                 break
         else:
             best = found[0]
 
         def _apply_detected() -> None:
+            if closing_state["started"]:
+                return
+            # Do not overwrite if the user already changed LLM settings while the scan was running
+            if (config.llm_provider, config.llm_url, config.llm_model) != init_llm_snapshot:
+                return
             config.llm_provider = str(best["provider"])
             config.llm_url = str(best["url"])
             config.llm_model = str(best["model"])
@@ -212,7 +239,8 @@ def main() -> None:
             )
 
         try:
-            root.after(0, _apply_detected)
+            if not closing_state["started"]:
+                root.after(0, _apply_detected)
         except Exception:
             pass
 
@@ -224,7 +252,7 @@ def main() -> None:
             import updater
 
             res = updater.check_for_update(timeout=4.0)
-            if res.get("ok") and res.get("update_available") and res.get("local_sha"):
+            if not closing_state["started"] and res.get("ok") and res.get("update_available") and res.get("local_sha"):
                 short_sha = str(res.get("remote_sha") or "")[:7]
                 summary = str(res.get("message") or "").strip()
                 note = (
@@ -242,24 +270,38 @@ def main() -> None:
 
     # Lightweight 1-second reminder scheduler
     def check_due_reminders() -> None:
-        due = store.pop_due_reminders()
-        if due:
-            sw, sh = win32_utils.get_screen_size()
-            for rem in due:
-                notifier.show("Reminder", rem.message)
-                on_log(f"Reminder due: {rem.message}", "warn")
-                if not runner.is_busy:
-                    cursor.show(f"Reminder: {rem.message}")
-                    cursor.move_to(sw - 140, sh - 90, label=rem.message, wait=False)
-                    cursor.pulse_click()
-                    root.after(2200, cursor.mark_idle)
-            widget.refresh_reminders()
-        elif widget._menu_open and widget._active_view == "reminders" and widget._editing_rem_id is None:
-            # Keep reminder countdowns (e.g. 'In 5s') ticking live while viewing Reminders
-            widget.refresh_reminders()
-        root.after(1000, check_due_reminders)
+        loop_timers["rem"] = None
+        if closing_state["started"]:
+            return
+        try:
+            due = store.pop_due_reminders()
+            if due:
+                sw, sh = win32_utils.get_screen_size()
+                for rem in due:
+                    notifier.show("Reminder", rem.message)
+                    on_log(f"Reminder due: {rem.message}", "warn")
+                    if not runner.is_busy:
+                        cursor.show(f"Reminder: {rem.message}")
+                        cursor.move_to(sw - 140, sh - 90, label=rem.message, wait=False)
+                        cursor.pulse_click()
+                        root.after(
+                            2200,
+                            lambda: (not runner.is_busy and not closing_state["started"] and cursor.mark_idle()),
+                        )
+                widget.refresh_reminders()
+            elif widget._menu_open and widget._active_view == "reminders" and widget._editing_rem_id is None:
+                # Keep reminder countdowns (e.g. 'In 5s') ticking live while viewing Reminders
+                widget.refresh_reminders()
+        except Exception:
+            pass
+        finally:
+            if not closing_state["started"]:
+                try:
+                    loop_timers["rem"] = root.after(1000, check_due_reminders)
+                except Exception:
+                    pass
 
-    # Lightweight 400ms local clipboard history watcher using Tk's native Win32 clipboard + sequence counter
+    # Lightweight 400ms local clipboard history watcher (respects Windows password-manager privacy markers)
     def _read_clipboard_safe() -> str:
         try:
             return str(root.clipboard_get())
@@ -274,20 +316,40 @@ def main() -> None:
     }
 
     def check_clipboard() -> None:
-        if config.track_clipboard:
-            seq = win32_utils.get_clipboard_sequence_number()
-            if seq != last_clip_state["seq"]:
-                last_clip_state["seq"] = seq
-                current = _read_clipboard_safe()
-                if current and current != last_clip_state["text"]:
-                    last_clip_state["text"] = current
-                    if store.add_clip(current):
-                        widget.refresh_clipboard()
-        root.after(400, check_clipboard)
+        loop_timers["clip"] = None
+        if closing_state["started"]:
+            return
+        try:
+            if config.track_clipboard:
+                seq = win32_utils.get_clipboard_sequence_number()
+                if seq != last_clip_state["seq"]:
+                    if win32_utils.is_clipboard_excluded_from_history():
+                        last_clip_state["seq"] = seq
+                        last_clip_state["text"] = ""
+                    else:
+                        current = _read_clipboard_safe()
+                        last_clip_state["seq"] = seq
+                        if not current:
+                            last_clip_state["text"] = ""
+                        elif current != last_clip_state["text"]:
+                            last_clip_state["text"] = current
+                            if store.add_clip(current):
+                                widget.refresh_clipboard()
+        except Exception:
+            pass
+        finally:
+            if not closing_state["started"]:
+                try:
+                    loop_timers["clip"] = root.after(400, check_clipboard)
+                except Exception:
+                    pass
 
-    root.after(1000, check_due_reminders)
-    root.after(400, check_clipboard)
-    root.mainloop()
+    loop_timers["rem"] = root.after(1000, check_due_reminders)
+    loop_timers["clip"] = root.after(400, check_clipboard)
+    try:
+        root.mainloop()
+    finally:
+        _finalize_quit()
 
 
 if __name__ == "__main__":

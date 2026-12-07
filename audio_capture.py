@@ -91,6 +91,16 @@ def _guids_equal(a: _GUID, b: _GUID) -> bool:
 _SILENCE_STEREO_1S = bytes(48000 * 4)
 
 
+def _f32_to_s16(v: float) -> int:
+    if v != v:  # NaN check (faster than math.isnan)
+        return 0
+    if v >= 1.0:
+        return 32767
+    if v <= -1.0:
+        return -32767
+    return int(v * 32767.0)
+
+
 def _convert_to_stereo_s16(
     raw: bytes,
     n_frames: int,
@@ -99,31 +109,30 @@ def _convert_to_stereo_s16(
     is_float: bool,
 ) -> bytes:
     """Convert WASAPI mix-format buffer (typically 32-bit float stereo/multi) into 16-bit signed stereo PCM."""
-    if n_frames <= 0 or not raw:
+    if n_frames <= 0 or not raw or src_channels <= 0 or bits_per_sample <= 0:
+        return b""
+
+    bytes_per_sample = bits_per_sample // 8
+    if bytes_per_sample <= 0:
+        return b""
+    max_frames = len(raw) // (src_channels * bytes_per_sample)
+    n_frames = min(n_frames, max_frames)
+    if n_frames <= 0:
         return b""
 
     if is_float and bits_per_sample == 32:
         floats = array.array("f")
         floats.frombytes(memoryview(raw)[: n_frames * src_channels * 4])
         if src_channels == 2:
-            # Fast stereo path: single comprehension over interleaved L/R floats
-            return array.array(
-                "h",
-                (
-                    32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0))
-                    for v in floats
-                ),
-            ).tobytes()
+            return array.array("h", (_f32_to_s16(v) for v in floats)).tobytes()
         if src_channels > 2:
-            # Multi-channel (e.g. 5.1/7.1): keep Front Left + Front Right
             out = array.array("h", [0] * (n_frames * 2))
             left = floats[0::src_channels]
             right = floats[1::src_channels]
-            out[0::2] = array.array("h", (32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0)) for v in left))
-            out[1::2] = array.array("h", (32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0)) for v in right))
+            out[0::2] = array.array("h", (_f32_to_s16(v) for v in left))
+            out[1::2] = array.array("h", (_f32_to_s16(v) for v in right))
             return out.tobytes()
-        # Mono -> Stereo
-        mono = array.array("h", (32767 if v >= 1.0 else (-32767 if v <= -1.0 else int(v * 32767.0)) for v in floats))
+        mono = array.array("h", (_f32_to_s16(v) for v in floats))
         out = array.array("h", [0] * (n_frames * 2))
         out[0::2] = mono
         out[1::2] = mono
@@ -385,18 +394,20 @@ class LoopbackAudioRecorder:
                     )
                     if hr_g < 0:
                         break
-                    nf = int(num_frames.value)
-                    now = time.perf_counter()
-                    if nf > 0:
-                        if (flags.value & AUDCLNT_BUFFERFLAGS_SILENT) or not p_data.value:
-                            blen = nf * 4
-                            pcm = _SILENCE_STEREO_1S[:blen] if blen <= len(_SILENCE_STEREO_1S) else bytes(blen)
-                        else:
-                            raw = ctypes.string_at(p_data.value, nf * bytes_per_src_frame)
-                            pcm = _convert_to_stereo_s16(raw, nf, src_ch, src_bits, is_float)
-                        self._append_chunk(now, pcm)
-                        last_audio_ts = now
-                    rel_buf(capture_client, num_frames.value)
+                    try:
+                        nf = int(num_frames.value)
+                        now = time.perf_counter()
+                        if nf > 0:
+                            if (flags.value & AUDCLNT_BUFFERFLAGS_SILENT) or not p_data.value:
+                                blen = nf * 4
+                                pcm = _SILENCE_STEREO_1S[:blen] if blen <= len(_SILENCE_STEREO_1S) else bytes(blen)
+                            else:
+                                raw = ctypes.string_at(p_data.value, nf * bytes_per_src_frame)
+                                pcm = _convert_to_stereo_s16(raw, nf, src_ch, src_bits, is_float)
+                            self._append_chunk(now, pcm)
+                            last_audio_ts = now
+                    finally:
+                        rel_buf(capture_client, num_frames.value)
 
                     pkt_frames = wintypes.UINT(0)
                     if get_next_pkt(capture_client, ctypes.byref(pkt_frames)) < 0:
@@ -414,12 +425,13 @@ class LoopbackAudioRecorder:
                                 now,
                                 _SILENCE_STEREO_1S[:blen] if blen <= len(_SILENCE_STEREO_1S) else bytes(blen),
                             )
-                            last_audio_ts = now
+                            last_audio_ts += sil_frames / float(self.sample_rate)
                     self._stop_event.wait(0.015)
         except Exception as exc:
             self.last_error = str(exc)
             self._ready_event.set()
         finally:
+            self.available = False
             if started and audio_client.value:
                 try:
                     # IAudioClient::Stop (vtable index 11)

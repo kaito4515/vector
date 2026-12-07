@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional
 
 APP_DIR = Path(__file__).resolve().parent
 VERSION_FILE = APP_DIR / ".vector_version"
-APP_VERSION = "0.15.9"
+APP_VERSION = "0.15.10"
 
 REPO_OWNER = "kaito4515"
 REPO_NAME = "vector"
@@ -35,15 +35,23 @@ PROTECTED_FILES = {
 
 
 def _find_git_exe() -> Optional[str]:
-    found = shutil.which("git")
-    if found:
-        return found
     for candidate in (
         r"C:\Program Files\Git\cmd\git.exe",
         r"C:\Program Files (x86)\Git\cmd\git.exe",
     ):
         if Path(candidate).is_file():
             return candidate
+    safe_path = os.pathsep.join(
+        p for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p.strip() and p.strip() != "."
+    )
+    found = shutil.which("git", path=safe_path)
+    if found:
+        try:
+            if Path(found).resolve().parent != Path.cwd().resolve():
+                return found
+        except OSError:
+            pass
     return None
 
 
@@ -102,9 +110,10 @@ def fetch_remote_commit(timeout: float = 6.0) -> Dict[str, str]:
         method="GET",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        data = json.loads(resp.read(256 * 1024).decode("utf-8", errors="replace"))
     sha = str(data.get("sha") or "").strip()
-    commit_msg = str(((data.get("commit") or {}).get("message")) or "").strip().splitlines()[0] if isinstance(data.get("commit"), dict) else ""
+    raw_msg = str((data.get("commit") or {}).get("message") or "").strip() if isinstance(data.get("commit"), dict) else ""
+    commit_msg = raw_msg.splitlines()[0] if raw_msg else ""
     return {"sha": sha, "message": commit_msg}
 
 
@@ -137,12 +146,15 @@ def check_for_update(timeout: float = 6.0, app_dir: Path = APP_DIR) -> Dict[str,
 
 
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MB zip-bomb safety cap
+MAX_ZIP_DOWNLOAD_BYTES = 25 * 1024 * 1024  # 25 MB download cap
+_PROTECTED_FILES_LOWER = {f.lower() for f in PROTECTED_FILES}
 
 
 def _extract_zip_safely(zip_bytes: bytes, app_dir: Path = APP_DIR) -> int:
     """Extract updated program files from a GitHub archive ZIP while preserving all user .json files."""
     updated = 0
-    total_bytes = 0
+    actual_total_bytes = 0
+    base = app_dir.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
         for info in zf.infolist():
             if info.is_dir():
@@ -150,29 +162,43 @@ def _extract_zip_safely(zip_bytes: bytes, app_dir: Path = APP_DIR) -> int:
             # Skip symlink entries (POSIX S_IFLNK = 0o120000)
             if ((info.external_attr >> 16) & 0o170000) == 0o120000:
                 continue
-            total_bytes += max(0, int(info.file_size))
-            if total_bytes > MAX_UNCOMPRESSED_BYTES:
-                raise RuntimeError("Update archive exceeds 50 MB safety limit; aborted.")
             parts = Path(info.filename).parts
             if len(parts) < 2:
                 continue
+            # Reject any explicit traversal segments or drive prefixes
+            if any(p in ("..", "") or ":" in p for p in parts):
+                continue
             # Strip GitHub's leading 'vector-main/' wrapper directory
             rel = Path(*parts[1:])
-            rel_posix = rel.as_posix()
-            if rel_posix.startswith(".git/") or rel.name in PROTECTED_FILES:
+            dest = (base / rel).resolve()
+            if not dest.is_relative_to(base) or dest == base:
                 continue
-            # Prevent path traversal
-            dest = (app_dir / rel).resolve()
-            if app_dir.resolve() not in dest.parents and dest != app_dir.resolve():
+            norm_rel = dest.relative_to(base)
+            norm_parts_lower = [p.lower() for p in norm_rel.parts]
+            # Block .git/ and protected files case-insensitively after full path normalization
+            if ".git" in norm_parts_lower or norm_rel.name.lower() in _PROTECTED_FILES_LOWER:
                 continue
             # Never overwrite an existing user .json file or existing plugin file
             if dest.suffix.lower() == ".json" and dest.exists():
                 continue
-            if rel_posix.startswith("plugins/") and dest.exists():
+            if norm_parts_lower[0] == "plugins" and dest.exists():
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
+            # Count ACTUAL decompressed bytes (cannot be bypassed by spoofed info.file_size header!)
             with zf.open(info, "r") as src, open(dest, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    actual_total_bytes += len(chunk)
+                    if actual_total_bytes > MAX_UNCOMPRESSED_BYTES:
+                        dst.close()
+                        try:
+                            dest.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        raise RuntimeError("Update archive exceeds 50 MB safety limit; aborted.")
+                    dst.write(chunk)
             updated += 1
     return updated
 
@@ -230,16 +256,25 @@ def apply_update(
             except Exception:
                 pass  # Fall through to ZIP download if git pull couldn't fast-forward
 
-    # Path 2: Download GitHub ZIP and replace program files while keeping user .json files safe
+    # Path 2: Download pinned commit ZIP (prevents TOCTOU branch mismatch) and cap download size
     _emit("Downloading latest Vector package from GitHub...")
     try:
+        import re
+
+        download_url = (
+            f"https://github.com/{REPO_OWNER}/{REPO_NAME}/archive/{remote_sha}.zip"
+            if re.fullmatch(r"[0-9a-fA-F]{40}", remote_sha)
+            else ZIP_URL
+        )
         req = urllib.request.Request(
-            ZIP_URL,
+            download_url,
             headers={"User-Agent": "Vector-Desktop-Updater"},
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            zip_bytes = resp.read()
+            zip_bytes = resp.read(MAX_ZIP_DOWNLOAD_BYTES + 1)
+            if len(zip_bytes) > MAX_ZIP_DOWNLOAD_BYTES:
+                raise RuntimeError("Update ZIP exceeds 25 MB download safety limit.")
         _emit("Installing updated files (keeping your settings & data safe)...")
         count = _extract_zip_safely(zip_bytes, app_dir=app_dir)
         _save_local_version(remote_sha, app_dir)

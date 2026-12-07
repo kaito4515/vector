@@ -254,6 +254,8 @@ class AgentConfig:
         if CONFIG_PATH.exists():
             try:
                 data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("config.json root must be a JSON object")
                 valid_fields = {f.name for f in cls.__dataclass_fields__.values()}
                 filtered = {k: v for k, v in data.items() if k in valid_fields}
                 cfg = cls(**filtered)
@@ -271,18 +273,52 @@ class AgentConfig:
                     cfg.transition_duration_ms = max(0, min(1000, int(cfg.transition_duration_ms)))
                 except Exception:
                     cfg.transition_duration_ms = 280
+                try:
+                    cfg.replay_fps = max(1, min(30, int(cfg.replay_fps)))
+                except Exception:
+                    cfg.replay_fps = 12
+                try:
+                    cfg.replay_max_seconds = max(5, min(300, int(cfg.replay_max_seconds)))
+                except Exception:
+                    cfg.replay_max_seconds = 60
                 return cfg
             except Exception:
-                pass
+                # Preserve corrupt config.json as a timestamped backup before falling back to defaults
+                try:
+                    import time as _t
+
+                    backup = CONFIG_PATH.with_name(f"config.corrupt.{int(_t.time())}.json")
+                    CONFIG_PATH.replace(backup)
+                except Exception:
+                    pass
         cfg = cls()
         cfg.save()
         return cfg
 
     def save(self) -> None:
-        try:
-            CONFIG_PATH.write_text(
-                json.dumps(asdict(self), indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        import os as _os
+        import tempfile as _tempfile
+        import threading as _threading
+
+        lock = getattr(AgentConfig, "_save_lock", None)
+        if lock is None:
+            lock = _threading.RLock()
+            AgentConfig._save_lock = lock  # type: ignore[attr-defined]
+        with lock:
+            tmp_path: Optional[Path] = None
+            try:
+                payload = json.dumps(asdict(self), indent=2)
+                CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = _tempfile.mkstemp(dir=str(CONFIG_PATH.parent), prefix=".config_", suffix=".tmp")
+                tmp_path = Path(tmp_name)
+                with _os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                    fh.flush()
+                    _os.fsync(fh.fileno())
+                _os.replace(str(tmp_path), str(CONFIG_PATH))
+            except Exception:
+                if tmp_path is not None:
+                    try:
+                        tmp_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass

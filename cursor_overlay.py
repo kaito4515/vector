@@ -369,11 +369,18 @@ class GhostCursorOverlay:
             font=("Segoe UI Semibold", 8),
             state="hidden",
         )
+        if getattr(self, "_label_text", ""):
+            self._set_badge_ui(self._label_text)
 
     def _position_window(self, x: float, y: float) -> None:
-        wx = int(round(x - self.HOTSPOT_X))
-        wy = int(round(y - self.HOTSPOT_Y))
-        self.win.geometry(f"{self.CANVAS_W}x{self.CANVAS_H}+{wx}+{wy}")
+        if getattr(self, "_closed", False):
+            return
+        try:
+            wx = int(round(x - self.HOTSPOT_X))
+            wy = int(round(y - self.HOTSPOT_Y))
+            self.win.geometry(f"{self.CANVAS_W}x{self.CANVAS_H}+{wx}+{wy}")
+        except tk.TclError:
+            pass
 
     def _cancel_idle_timer(self) -> None:
         if self._idle_timer_id is not None:
@@ -383,11 +390,47 @@ class GhostCursorOverlay:
                 pass
             self._idle_timer_id = None
 
+    def close(self) -> None:
+        """Cancel all pending timers, unblock any waiting move_to(), and hide cleanly on shutdown."""
+        self._closed = True
+        self._cancel_idle_timer()
+        for attr in ("_anim_timer_id", "_ripple_timer_id"):
+            tid = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if tid is not None:
+                try:
+                    self.root.after_cancel(tid)
+                except Exception:
+                    pass
+        ev = getattr(self, "_active_move_event", None)
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+        try:
+            if self.win.winfo_exists():
+                self.win.withdraw()
+        except Exception:
+            pass
+        self._visible = False
+
+    def _safe_after(self, fn: Callable[[], None]) -> bool:
+        if getattr(self, "_closed", False):
+            return False
+        try:
+            self.root.after(0, fn)
+            return True
+        except Exception:
+            return False
+
     def show(self, label: str = "") -> None:
         """Show the second cursor immediately (safe to call from any thread)."""
-        self.root.after(0, lambda: self._show_ui(label))
+        self._safe_after(lambda: self._show_ui(label))
 
     def _show_ui(self, label: str = "") -> None:
+        if getattr(self, "_closed", False) or not self.win.winfo_exists():
+            return
         self._cancel_idle_timer()
         if not self._visible:
             self.win.deiconify()
@@ -404,9 +447,11 @@ class GhostCursorOverlay:
             self._set_badge_ui(label)
 
     def set_label(self, label: str) -> None:
-        self.root.after(0, lambda: self._set_badge_ui(label))
+        self._safe_after(lambda: self._set_badge_ui(label))
 
     def _set_badge_ui(self, label: str) -> None:
+        if getattr(self, "_closed", False) or not self.win.winfo_exists():
+            return
         self._label_text = (label or "").strip()
         if not self._label_text:
             self.canvas.itemconfigure(self._badge_bg, state="hidden")
@@ -419,7 +464,7 @@ class GhostCursorOverlay:
             x1, y1, x2, y2 = bbox
             bx1, by1 = x1 - 10, y1 - 4
             bx2, by2 = min(x2 + 12, self.CANVAS_W - 4), y2 + 4
-            r = 9
+            r = max(1, min(9, (bx2 - bx1) / 2, (by2 - by1) / 2))
             pill_pts = [
                 bx1 + r, by1, bx2 - r, by1, bx2, by1, bx2, by1 + r,
                 bx2, by2 - r, bx2, by2, bx2 - r, by2, bx1 + r, by2,
@@ -430,9 +475,11 @@ class GhostCursorOverlay:
 
     def mark_idle(self) -> None:
         """Schedule hiding the cursor after the configured idle delay."""
-        self.root.after(0, self._mark_idle_ui)
+        self._safe_after(self._mark_idle_ui)
 
     def _mark_idle_ui(self) -> None:
+        if getattr(self, "_closed", False) or not self.win.winfo_exists():
+            return
         self._set_badge_ui("")
         self._cancel_idle_timer()
         if not self.config.hide_on_idle:
@@ -441,9 +488,12 @@ class GhostCursorOverlay:
         self._idle_timer_id = self.root.after(delay, self._hide_ui)
 
     def hide_now(self) -> None:
-        self.root.after(0, self._hide_ui)
+        self._safe_after(self._hide_ui)
 
     def _hide_ui(self) -> None:
+        if getattr(self, "_closed", False) or not self.win.winfo_exists():
+            self._visible = False
+            return
         self._cancel_idle_timer()
         self._set_badge_ui("")
         if self._visible:
@@ -460,11 +510,13 @@ class GhostCursorOverlay:
     ) -> None:
         """Smoothly glide the second cursor to (target_x, target_y) with a natural curve."""
         done = threading.Event()
-        self.root.after(
-            0,
-            lambda: self._start_move_ui(float(target_x), float(target_y), label, duration_ms, done),
-        )
-        if wait:
+        if not self._safe_after(
+            lambda: self._start_move_ui(float(target_x), float(target_y), label, duration_ms, done)
+        ):
+            done.set()
+            return
+        # Never deadlock the Tk main thread if move_to(wait=True) is called from main thread
+        if wait and threading.current_thread() is not threading.main_thread():
             done.wait(timeout=10.0)
 
     def _start_move_ui(

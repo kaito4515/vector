@@ -102,7 +102,14 @@ def parse_due_time(time_expr: str) -> Optional[datetime.datetime]:
             elif unit.startswith("d"):
                 total_secs += val * 86400.0
         if total_secs > 0:
-            return now + datetime.timedelta(seconds=total_secs)
+            # Clamp to 10 years to prevent datetime.timedelta OverflowError
+            max_secs = 10 * 365 * 86400.0
+            if total_secs > max_secs:
+                return None
+            try:
+                return now + datetime.timedelta(seconds=total_secs)
+            except OverflowError:
+                return None
 
     # 2. Full ISO-ish date+time: "2026-11-28 15:30" or "2026-11-28 15:30:00"
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
@@ -137,6 +144,52 @@ def parse_due_time(time_expr: str) -> Optional[datetime.datetime]:
     return None
 
 
+def _atomic_write_json(path: Path, data: object) -> None:
+    """Atomically write JSON to disk via temp file + fsync + os.replace (prevents corruption on crash)."""
+    import os
+    import tempfile
+
+    tmp_path: Optional[Path] = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(data, indent=2)
+        fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.stem}_", suffix=".tmp")
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _safe_load_items(path: Path, cls: type) -> list:
+    """Load dataclass records per-item so one malformed entry never wipes the whole collection."""
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return []
+        valid_fields = set(cls.__dataclass_fields__.keys())
+        items = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                items.append(cls(**{k: v for k, v in entry.items() if k in valid_fields}))
+            except Exception:
+                continue
+        return items
+    except Exception:
+        return []
+
+
 class LocalStore:
     """Thread-safe local JSON store for notes and reminders."""
 
@@ -150,66 +203,22 @@ class LocalStore:
 
     def _load(self) -> None:
         with self._lock:
-            if NOTES_PATH.exists():
-                try:
-                    raw = json.loads(NOTES_PATH.read_text(encoding="utf-8"))
-                    self._notes = [NoteItem(**item) for item in raw if isinstance(item, dict)]
-                except Exception:
-                    self._notes = []
-            if REMINDERS_PATH.exists():
-                try:
-                    raw = json.loads(REMINDERS_PATH.read_text(encoding="utf-8"))
-                    self._reminders = [ReminderItem(**item) for item in raw if isinstance(item, dict)]
-                except Exception:
-                    self._reminders = []
-            if CLIPBOARD_PATH.exists():
-                try:
-                    raw = json.loads(CLIPBOARD_PATH.read_text(encoding="utf-8"))
-                    self._clips = [ClipItem(**item) for item in raw if isinstance(item, dict)]
-                except Exception:
-                    self._clips = []
-            if CHAT_HISTORY_PATH.exists():
-                try:
-                    raw = json.loads(CHAT_HISTORY_PATH.read_text(encoding="utf-8"))
-                    self._chat = [ChatMessage(**item) for item in raw if isinstance(item, dict)]
-                except Exception:
-                    self._chat = []
+            self._notes = _safe_load_items(NOTES_PATH, NoteItem)
+            self._reminders = _safe_load_items(REMINDERS_PATH, ReminderItem)
+            self._clips = _safe_load_items(CLIPBOARD_PATH, ClipItem)
+            self._chat = _safe_load_items(CHAT_HISTORY_PATH, ChatMessage)
 
     def _save_clips_locked(self) -> None:
-        try:
-            CLIPBOARD_PATH.write_text(
-                json.dumps([asdict(c) for c in self._clips], indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        _atomic_write_json(CLIPBOARD_PATH, [asdict(c) for c in self._clips])
 
     def _save_chat_locked(self) -> None:
-        try:
-            CHAT_HISTORY_PATH.write_text(
-                json.dumps([asdict(m) for m in self._chat], indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        _atomic_write_json(CHAT_HISTORY_PATH, [asdict(m) for m in self._chat])
 
     def _save_notes_locked(self) -> None:
-        try:
-            NOTES_PATH.write_text(
-                json.dumps([asdict(n) for n in self._notes], indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        _atomic_write_json(NOTES_PATH, [asdict(n) for n in self._notes])
 
     def _save_reminders_locked(self) -> None:
-        try:
-            REMINDERS_PATH.write_text(
-                json.dumps([asdict(r) for r in self._reminders], indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
+        _atomic_write_json(REMINDERS_PATH, [asdict(r) for r in self._reminders])
 
     # --- Notes ---
 

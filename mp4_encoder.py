@@ -67,32 +67,24 @@ def _pack_u64_pair(high: int, low: int) -> int:
     return ((int(high) & 0xFFFFFFFF) << 32) | (int(low) & 0xFFFFFFFF)
 
 
-_VTABLE_CACHE: dict[tuple, object] = {}
 _RELEASE_FN_TYPE = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
 
 
 def _vtable_fn(com_ptr: ctypes.c_void_p, index: int, restype, *argtypes):
     vtbl_ptr = ctypes.cast(com_ptr, ctypes.POINTER(ctypes.c_void_p))[0]
-    key = (int(vtbl_ptr), index, restype, argtypes)
-    cached = _VTABLE_CACHE.get(key)
-    if cached is not None:
-        return cached
+    if not vtbl_ptr:
+        raise RuntimeError("Null COM vtable pointer.")
     fn_addr = ctypes.cast(vtbl_ptr, ctypes.POINTER(ctypes.c_void_p))[index]
-    fn = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(fn_addr)
-    _VTABLE_CACHE[key] = fn
-    return fn
+    return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(fn_addr)
 
 
 def _com_release(ptr: ctypes.c_void_p) -> None:
     if ptr and ptr.value:
         try:
             vtbl_ptr = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))[0]
-            key = (int(vtbl_ptr), 2, "release")
-            fn = _VTABLE_CACHE.get(key)
-            if fn is None:
+            if vtbl_ptr:
                 fn = _RELEASE_FN_TYPE(ctypes.cast(vtbl_ptr, ctypes.POINTER(ctypes.c_void_p))[2])
-                _VTABLE_CACHE[key] = fn
-            fn(ptr)
+                fn(ptr)
         except Exception:
             pass
 
@@ -102,8 +94,8 @@ class _GdiplusStartupInput(ctypes.Structure):
     _fields_ = [
         ("GdiplusVersion", ctypes.c_uint32),
         ("DebugEventCallback", ctypes.c_void_p),
-        ("SuppressBackgroundThread", ctypes.c_bool),
-        ("SuppressExternalCodecs", ctypes.c_bool),
+        ("SuppressBackgroundThread", wintypes.BOOL),
+        ("SuppressExternalCodecs", wintypes.BOOL),
     ]
 
 
@@ -175,12 +167,17 @@ def _decode_jpeg_to_rgb32(
             st2 = gdiplus.GdipCreateBitmapFromScan0(
                 target_w, target_h, 0, _PIXEL_FORMAT_32BPP_ARGB, None, ctypes.byref(scaled_bmp)
             )
-            if st2 == 0 and scaled_bmp.value:
-                gfx = ctypes.c_void_p()
-                if gdiplus.GdipGetImageGraphicsContext(scaled_bmp, ctypes.byref(gfx)) == 0 and gfx.value:
-                    gdiplus.GdipDrawImageRectI(gfx, gp_bmp, 0, 0, target_w, target_h)
-                    gdiplus.GdipDeleteGraphics(gfx)
-                    src_bmp = scaled_bmp
+            if st2 != 0 or not scaled_bmp.value:
+                return None
+            gfx = ctypes.c_void_p()
+            if gdiplus.GdipGetImageGraphicsContext(scaled_bmp, ctypes.byref(gfx)) != 0 or not gfx.value:
+                gdiplus.GdipDisposeImage(scaled_bmp)
+                return None
+            try:
+                gdiplus.GdipDrawImageRectI(gfx, gp_bmp, 0, 0, target_w, target_h)
+            finally:
+                gdiplus.GdipDeleteGraphics(gfx)
+            src_bmp = scaled_bmp
 
         rect = _GpRect(0, 0, target_w, target_h)
         bdata = _BitmapData()
@@ -254,12 +251,15 @@ def encode_jpegs_to_mp4(
 
     ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
     ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = []
+    ole32.CoUninitialize.restype = None
     ole32.CreateStreamOnHGlobal.argtypes = [ctypes.c_void_p, wintypes.BOOL, ctypes.POINTER(ctypes.c_void_p)]
     ole32.CreateStreamOnHGlobal.restype = ctypes.c_long
 
-    gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_ulonglong), ctypes.POINTER(_GdiplusStartupInput), ctypes.c_void_p]
+    gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_ulonglong), ctypes.c_void_p, ctypes.c_void_p]
     gdiplus.GdiplusStartup.restype = ctypes.c_int
     gdiplus.GdiplusShutdown.argtypes = [ctypes.c_ulonglong]
+    gdiplus.GdiplusShutdown.restype = None
     gdiplus.GdipCreateBitmapFromStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     gdiplus.GdipCreateBitmapFromStream.restype = ctypes.c_int
     gdiplus.GdipGetImageWidth.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)]
@@ -273,11 +273,13 @@ def encode_jpegs_to_mp4(
     gdiplus.GdipDrawImageRectI.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
     gdiplus.GdipDrawImageRectI.restype = ctypes.c_int
     gdiplus.GdipDeleteGraphics.argtypes = [ctypes.c_void_p]
+    gdiplus.GdipDeleteGraphics.restype = ctypes.c_int
     gdiplus.GdipBitmapLockBits.argtypes = [ctypes.c_void_p, ctypes.POINTER(_GpRect), ctypes.c_uint, ctypes.c_int, ctypes.POINTER(_BitmapData)]
     gdiplus.GdipBitmapLockBits.restype = ctypes.c_int
     gdiplus.GdipBitmapUnlockBits.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BitmapData)]
     gdiplus.GdipBitmapUnlockBits.restype = ctypes.c_int
     gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
+    gdiplus.GdipDisposeImage.restype = ctypes.c_int
 
     mfplat.MFStartup.argtypes = [wintypes.ULONG, wintypes.DWORD]
     mfplat.MFStartup.restype = ctypes.c_long
@@ -455,8 +457,10 @@ def encode_jpegs_to_mp4(
                 )(buf, ctypes.byref(p_data), None, None)
                 if hr_lock < 0 or not p_data.value:
                     continue
-                ctypes.memmove(p_data, rgb32, expected_bytes)
-                _vtable_fn(buf, 4, ctypes.c_long)(buf)
+                try:
+                    ctypes.memmove(p_data, rgb32, expected_bytes)
+                finally:
+                    _vtable_fn(buf, 4, ctypes.c_long)(buf)
                 _vtable_fn(buf, 6, ctypes.c_long, wintypes.DWORD)(buf, expected_bytes)
 
                 if mfplat.MFCreateSample(ctypes.byref(sample)) < 0 or not sample.value:
@@ -506,8 +510,10 @@ def encode_jpegs_to_mp4(
                             abuf, 3, ctypes.c_long,
                             ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)
                         )(abuf, ctypes.byref(p_aud), None, None) >= 0 and p_aud.value:
-                            ctypes.memmove(p_aud, chunk, actual_len)
-                            _vtable_fn(abuf, 4, ctypes.c_long)(abuf)
+                            try:
+                                ctypes.memmove(p_aud, chunk, actual_len)
+                            finally:
+                                _vtable_fn(abuf, 4, ctypes.c_long)(abuf)
                             _vtable_fn(abuf, 6, ctypes.c_long, wintypes.DWORD)(abuf, actual_len)
                             if mfplat.MFCreateSample(ctypes.byref(asample)) >= 0 and asample.value:
                                 ts_100ns = (total_samples_written * 10_000_000) // audio_sample_rate
@@ -526,6 +532,7 @@ def encode_jpegs_to_mp4(
         if hr < 0:
             raise RuntimeError(f"IMFSinkWriter.Finalize failed (0x{hr & 0xFFFFFFFF:08X})")
 
+        finalized = True
         return mp4_path
     finally:
         _com_release(aud_in_type)
@@ -534,6 +541,12 @@ def encode_jpegs_to_mp4(
         _com_release(out_type)
         _com_release(writer)
         _com_release(attrs)
+        if not locals().get("finalized"):
+            try:
+                if mp4_path.exists():
+                    mp4_path.unlink()
+            except OSError:
+                pass
         if mf_started:
             mfplat.MFShutdown()
         gdiplus.GdiplusShutdown(gp_token)

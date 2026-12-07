@@ -105,27 +105,105 @@ def get_provider_label(provider: str) -> str:
     return key or "LLM"
 
 
+_REAL_URLOPEN = urllib.request.urlopen
+_MAX_LLM_RESPONSE_BYTES = 4 * 1024 * 1024
+_MAX_LLM_ERROR_BYTES = 4096
+_MAX_PROBE_RESPONSE_BYTES = 1 * 1024 * 1024
+
+
+def _sanitize_url_for_log(url: str) -> str:
+    """Strip query parameters (e.g. ?key=...) and embedded userinfo credentials from URLs."""
+    try:
+        p = urllib.parse.urlparse(url)
+        host = p.hostname or ""
+        port = f":{p.port}" if p.port else ""
+        return f"{p.scheme}://{host}{port}{p.path}"
+    except Exception:
+        return "[REDACTED_URL]"
+
+
+def _redact_secret(text: str, api_key: str) -> str:
+    """Redact raw and URL-encoded forms of api_key plus ?key= query secrets from error text."""
+    out = str(text or "")
+    if api_key:
+        out = out.replace(api_key, "[REDACTED]")
+        enc = urllib.parse.quote(api_key, safe="")
+        if enc and enc != api_key:
+            out = out.replace(enc, "[REDACTED]")
+    return out
+
+
+class _NoCredentialLeakRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Strip Authorization / API key headers on cross-origin or HTTPS-downgrade redirects."""
+
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old_p = urllib.parse.urlparse(req.full_url)
+        next_url = urllib.parse.urljoin(req.full_url, newurl)
+        new_p = urllib.parse.urlparse(next_url)
+        if new_p.scheme.lower() not in ("http", "https"):
+            raise urllib.error.URLError("Blocked redirect to non-HTTP scheme.")
+        if old_p.scheme.lower() == "https" and new_p.scheme.lower() != "https":
+            raise urllib.error.URLError("Blocked HTTPS-to-HTTP redirect on LLM request.")
+        new_req = super().redirect_request(req, fp, code, msg, headers, next_url)
+        if new_req is not None:
+            same_origin = (
+                old_p.scheme.lower() == new_p.scheme.lower()
+                and (old_p.hostname or "").lower() == (new_p.hostname or "").lower()
+                and old_p.port == new_p.port
+            )
+            if not same_origin:
+                secret_hdrs = {"authorization", "x-goog-api-key", "x-api-key"}
+                for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
+                    for k in [key for key in list(hdr_dict.keys()) if key.lower() in secret_hdrs]:
+                        hdr_dict.pop(k, None)
+        return new_req
+
+
+_LLM_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    _NoCredentialLeakRedirectHandler(),
+)
+
+
+def _open_llm_url(req: urllib.request.Request, timeout: float):
+    if urllib.request.urlopen is not _REAL_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _LLM_OPENER.open(req, timeout=timeout)
+
+
 def resolve_api_type(provider: str, url: str) -> str:
     """Determine wire protocol: 'ollama', 'openai_compat', 'gemini', or 'anthropic'."""
     p = (provider or "").strip().lower()
     u = (url or "").strip().lower()
+    try:
+        parsed = urllib.parse.urlparse(u)
+        host = (parsed.hostname or "").lower()
+        path = (parsed.path or "").lower()
+        port = parsed.port
+    except Exception:
+        host, path, port = "", "", None
+
+    is_gemini_host = host == "generativelanguage.googleapis.com" and "/openai/" not in path
+    is_anthropic_host = host == "api.anthropic.com"
 
     if p in LLM_PROVIDERS:
         api_type = str(LLM_PROVIDERS[p]["api_type"])
-        # Allow URL-based override if user pasted a different provider's URL manually
-        if "generativelanguage.googleapis.com" in u and "/openai/" not in u:
+        if is_gemini_host:
             return "gemini"
-        if "api.anthropic.com" in u:
+        if is_anthropic_host:
             return "anthropic"
-        if api_type == "ollama" and ("/v1/chat/completions" in u or "/chat/completions" in u):
+        if api_type == "ollama" and ("/v1/chat/completions" in path or "/chat/completions" in path):
             return "openai_compat"
         return api_type
 
-    if "generativelanguage.googleapis.com" in u and "/openai/" not in u:
+    if is_gemini_host:
         return "gemini"
-    if "api.anthropic.com" in u:
+    if is_anthropic_host:
         return "anthropic"
-    if "/api/chat" in u or ":11434" in u:
+    if "/api/chat" in path or port == 11434:
         return "ollama"
     return "openai_compat"
 
@@ -175,6 +253,9 @@ def call_llm_chat(
 
     headers: Dict[str, str] = {"Content-Type": "application/json"}
     url = raw_url
+    parsed_url = urllib.parse.urlparse(url)
+    if parsed_url.scheme.lower() not in ("http", "https") or not parsed_url.hostname:
+        raise LLMRequestError("LLM endpoint URL must use http:// or https:// with a valid host.")
 
     if api_type == "ollama":
         payload: Dict[str, Any] = {
@@ -193,7 +274,11 @@ def call_llm_chat(
         if "{model}" in url:
             url = url.replace("{model}", encoded_model)
         elif ":generateContent" not in url:
-            url = url.rstrip("/") + f"/models/{encoded_model}:generateContent"
+            base_u = url.rstrip("/")
+            if base_u.endswith("/models"):
+                url = f"{base_u}/{encoded_model}:generateContent"
+            else:
+                url = f"{base_u}/models/{encoded_model}:generateContent"
 
         if not api_key:
             raise LLMRequestError(
@@ -262,7 +347,8 @@ def call_llm_chat(
         # OpenAI-compatible (OpenAI, LM Studio, Groq, OpenRouter, DeepSeek, vLLM, llama.cpp, etc.)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        if "openrouter.ai" in url.lower():
+        host_l = (parsed_url.hostname or "").lower()
+        if host_l == "openrouter.ai" or host_l.endswith(".openrouter.ai"):
             headers["HTTP-Referer"] = "https://github.com/kaito4515/vector"
             headers["X-Title"] = "Vector"
 
@@ -281,41 +367,46 @@ def call_llm_chat(
         method="POST",
     )
 
+    safe_url = _sanitize_url_for_log(url)
     try:
-        with urllib.request.urlopen(req, timeout=req_timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+        with _open_llm_url(req, timeout=req_timeout) as resp:
+            raw = resp.read(_MAX_LLM_RESPONSE_BYTES).decode("utf-8", errors="replace")
             data = json.loads(raw)
     except urllib.error.HTTPError as exc:
         err_body = ""
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")[:260].strip()
+            err_body = exc.read(_MAX_LLM_ERROR_BYTES).decode("utf-8", errors="replace")[:260].strip()
         except Exception:
             pass
-        if api_key and err_body:
-            err_body = err_body.replace(api_key, "[REDACTED]")
-        detail = f"HTTP {exc.code}: {err_body}" if err_body else f"HTTP {exc.code} {exc.reason}"
-        raise LLMRequestError(f"LLM request failed ({get_provider_label(provider)}): {detail}") from exc
+        err_body = _redact_secret(err_body, api_key)
+        reason = _redact_secret(str(getattr(exc, "reason", "")), api_key)
+        detail = f"HTTP {exc.code}: {err_body}" if err_body else f"HTTP {exc.code} {reason}"
+        raise LLMRequestError(f"LLM request failed ({get_provider_label(provider)}): {detail}") from None
     except Exception as exc:
-        err_msg = str(exc)
-        if api_key:
-            err_msg = err_msg.replace(api_key, "[REDACTED]")
-        raise LLMRequestError(f"Could not reach {get_provider_label(provider)} at {url}: {err_msg}") from exc
+        err_msg = _redact_secret(str(exc), api_key)
+        raise LLMRequestError(f"Could not reach {get_provider_label(provider)} at {safe_url}: {err_msg}") from None
+
+    if not isinstance(data, dict):
+        raise LLMRequestError(f"Unexpected non-object JSON response from {get_provider_label(provider)}.")
 
     if api_type == "ollama":
-        return str((data.get("message") or {}).get("content", "") or data.get("response", "")).strip()
+        msg = data.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        return str(content or data.get("response") or "").strip()
 
     if api_type == "gemini":
         candidates = data.get("candidates") or []
         if candidates and isinstance(candidates[0], dict):
-            parts = (candidates[0].get("content") or {}).get("parts") or []
-            texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict) and p.get("text")]
+            content_obj = candidates[0].get("content")
+            parts = content_obj.get("parts") if isinstance(content_obj, dict) else []
+            texts = [str(p.get("text") or "") for p in (parts or []) if isinstance(p, dict) and p.get("text")]
             return "".join(texts).strip()
         return ""
 
     if api_type == "anthropic":
         blocks = data.get("content") or []
         texts = [
-            str(b.get("text", ""))
+            str(b.get("text") or "")
             for b in blocks
             if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
         ]
@@ -324,7 +415,9 @@ def call_llm_chat(
     # OpenAI-compatible
     choices = data.get("choices") or []
     if choices and isinstance(choices[0], dict):
-        return str((choices[0].get("message") or {}).get("content", "")).strip()
+        msg = choices[0].get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        return str(content or "").strip()
     return ""
 
 
@@ -390,9 +483,14 @@ LOCAL_LLM_PROBES: List[Dict[str, str]] = [
 
 
 def is_local_endpoint(url: str) -> bool:
-    """Return True if the URL points to localhost / 127.0.0.1."""
-    u = (url or "").strip().lower()
-    return u.startswith(("http://localhost", "http://127.0.0.1", "https://localhost", "https://127.0.0.1"))
+    """Return True if the URL points to localhost / 127.0.0.1 / [::1]."""
+    try:
+        parsed = urllib.parse.urlparse((url or "").strip())
+        if parsed.scheme.lower() not in ("http", "https"):
+            return False
+        return (parsed.hostname or "").lower() in ("localhost", "127.0.0.1", "::1")
+    except Exception:
+        return False
 
 
 def _probe_single_local_llm(spec: Dict[str, str], timeout: float = 0.65) -> Optional[Dict[str, Any]]:
@@ -404,7 +502,11 @@ def _probe_single_local_llm(spec: Dict[str, str], timeout: float = 0.65) -> Opti
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                raw_b = resp.read(_MAX_PROBE_RESPONSE_BYTES)
+            except TypeError:
+                raw_b = resp.read()[:_MAX_PROBE_RESPONSE_BYTES]
+            raw = raw_b.decode("utf-8", errors="replace")
             data = json.loads(raw)
     except Exception:
         return None

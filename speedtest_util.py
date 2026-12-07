@@ -117,13 +117,22 @@ def _measure_download(
             else:
                 with ThreadPoolExecutor(max_workers=streams) as pool:
                     futs = [pool.submit(_download_stream, url, cancel_event) for _ in range(streams)]
-                    total_bytes = sum(f.result() for f in futs)
+                    total_bytes = 0
+                    for f in futs:
+                        try:
+                            total_bytes += int(f.result())
+                        except Exception as exc:
+                            last_err = str(exc)
+            if cancel_event and cancel_event.is_set():
+                return 0.0, name, 0.0
             elapsed = max(0.05, time.perf_counter() - t0)
             if total_bytes >= 100_000:
                 mbps = (total_bytes * 8.0) / (elapsed * 1_000_000.0)
                 return round(mbps, 2), name, round(total_bytes / (1024.0 * 1024.0), 2)
         except Exception as exc:
             last_err = str(exc)
+    if cancel_event and cancel_event.is_set():
+        return 0.0, "", 0.0
     raise RuntimeError(f"Download test failed ({last_err or 'unreachable'}).")
 
 
@@ -195,13 +204,15 @@ def run_speedtest(
 
 def format_speedtest_report(res: Dict[str, Any]) -> str:
     """Format speed test metrics into a clean, readable chat summary."""
+    if res.get("cancelled"):
+        return "Speed test cancelled."
     server = res.get("server") or "Cloudflare"
-    ping_ms = res.get("ping_ms", 0.0)
-    jitter_ms = res.get("jitter_ms", 0.0)
-    down_mbps = res.get("download_mbps", 0.0)
+    ping_ms = float(res.get("ping_ms") or 0.0)
+    jitter_ms = float(res.get("jitter_ms") or 0.0)
+    down_mbps = float(res.get("download_mbps") or 0.0)
     up_mbps = res.get("upload_mbps")
 
-    up_line = f"• Upload: {up_mbps:.2f} Mbps" if up_mbps is not None else "• Upload: N/A"
+    up_line = f"• Upload: {float(up_mbps):.2f} Mbps" if up_mbps is not None else "• Upload: N/A"
     return (
         f"Speed Test Results ({server}):\n"
         f"• Ping: {ping_ms:.1f} ms (Jitter: {jitter_ms:.1f} ms)\n"

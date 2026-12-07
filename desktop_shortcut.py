@@ -264,12 +264,25 @@ def generate_vector_icon(ico_path: Path | None = None) -> Path:
     return target
 
 
+def _system_exe(rel_path: str, fallback: str) -> str:
+    import os
+
+    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+    cand = Path(sysroot) / rel_path
+    return str(cand) if cand.is_file() else fallback
+
+
 def get_desktop_dir() -> Path:
     """Return the user's real Windows Desktop folder (handles OneDrive redirection)."""
     try:
-        buf = ctypes.create_unicode_buffer(260)
+        shell32 = ctypes.windll.shell32
+        shell32.SHGetFolderPathW.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p
+        ]
+        shell32.SHGetFolderPathW.restype = ctypes.c_long
+        buf = ctypes.create_unicode_buffer(32768)
         # CSIDL_DESKTOPDIRECTORY = 0x0010
-        res = ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf)
+        res = shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf)
         if res == 0 and buf.value:
             p = Path(buf.value)
             if p.is_dir():
@@ -282,21 +295,28 @@ def get_desktop_dir() -> Path:
 def create_desktop_shortcut(app_dir: Path = APP_DIR) -> Tuple[bool, str]:
     """Create a 'Vector.lnk' shortcut on the user's Desktop with the Vector icon."""
     try:
+        app_dir = Path(app_dir).resolve()
+        vbs_path = app_dir / "run_agent.vbs"
+        if not vbs_path.is_file():
+            return False, f"Launcher script not found: {vbs_path}"
+
         ico_path = app_dir / ICON_FILENAME
         if not ico_path.is_file():
             generate_vector_icon(ico_path)
 
-        vbs_path = app_dir / "run_agent.vbs"
         desktop = get_desktop_dir()
         lnk_path = desktop / "Vector.lnk"
+        wscript_exe = _system_exe(r"System32\wscript.exe", "wscript.exe")
+        powershell_exe = _system_exe(r"System32\WindowsPowerShell\v1.0\powershell.exe", "powershell.exe")
+        ico_loc = str(ico_path) if "," in str(ico_path) else f"{ico_path},0"
 
         ps_script = (
             "$ws = New-Object -ComObject WScript.Shell; "
             "$sc = $ws.CreateShortcut($env:VEC_LNK); "
-            "$sc.TargetPath = 'wscript.exe'; "
+            "$sc.TargetPath = $env:VEC_WSCRIPT; "
             "$sc.Arguments = '\"' + $env:VEC_VBS + '\"'; "
             "$sc.WorkingDirectory = $env:VEC_DIR; "
-            "$sc.IconLocation = $env:VEC_ICO + ',0'; "
+            "$sc.IconLocation = $env:VEC_ICO; "
             "$sc.Description = 'Vector — Local Desktop AI Agent'; "
             "$sc.Save()"
         )
@@ -304,12 +324,13 @@ def create_desktop_shortcut(app_dir: Path = APP_DIR) -> Tuple[bool, str]:
 
         env = dict(os.environ)
         env["VEC_LNK"] = str(lnk_path)
+        env["VEC_WSCRIPT"] = wscript_exe
         env["VEC_VBS"] = str(vbs_path)
         env["VEC_DIR"] = str(app_dir)
-        env["VEC_ICO"] = str(ico_path)
+        env["VEC_ICO"] = ico_loc
 
         proc = subprocess.run(
-            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            [powershell_exe, "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
             capture_output=True,
             text=True,
             timeout=10,
@@ -341,8 +362,11 @@ def set_startup_enabled(enabled: bool, app_dir: Path = APP_DIR) -> Tuple[bool, s
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
-                vbs_path = app_dir / "run_agent.vbs"
-                cmd = f'wscript.exe "{vbs_path}"'
+                vbs_path = Path(app_dir).resolve() / "run_agent.vbs"
+                if not vbs_path.is_file():
+                    return False, f"Launcher script not found: {vbs_path}"
+                wscript_exe = _system_exe(r"System32\wscript.exe", "wscript.exe")
+                cmd = f'"{wscript_exe}" "{vbs_path}"'
                 winreg.SetValueEx(key, RUN_VALUE_NAME, 0, winreg.REG_SZ, cmd)
                 return True, "Vector will now start automatically with Windows."
             else:

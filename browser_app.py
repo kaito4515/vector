@@ -33,6 +33,14 @@ def _hex_to_rgb_tuple(hx: str, default: Tuple[int, int, int] = (56, 189, 248)) -
     return default
 
 
+def _sanitize_hex_color(val: str, default: str) -> str:
+    """Ensure color strings are strictly '#RRGGBB' (prevents CSS/SVG/JS injection)."""
+    s = (val or "").strip()
+    if len(s) == 7 and s[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in s[1:]):
+        return s.upper()
+    return default
+
+
 def _build_start_page_html(
     bg_panel: str = "#0D1117",
     bg_card: str = "#161B22",
@@ -44,6 +52,14 @@ def _build_start_page_html(
     btn_fg: str = "#082F49",
     ambient_glow: bool = True,
 ) -> str:
+    bg_panel = _sanitize_hex_color(bg_panel, "#0D1117")
+    bg_card = _sanitize_hex_color(bg_card, "#161B22")
+    border = _sanitize_hex_color(border, "#21262D")
+    text_main = _sanitize_hex_color(text_main, "#F0F6FC")
+    text_muted = _sanitize_hex_color(text_muted, "#8B949E")
+    accent = _sanitize_hex_color(accent, "#38BDF8")
+    accent_light = _sanitize_hex_color(accent_light, "#BAE6FD")
+    btn_fg = _sanitize_hex_color(btn_fg, "#082F49")
     ar, ag, ab = _hex_to_rgb_tuple(accent)
     br, bg_g, bb = _hex_to_rgb_tuple(bg_panel, (13, 17, 23))
     is_light = (0.299 * br + 0.587 * bg_g + 0.114 * bb) > 140
@@ -258,17 +274,10 @@ _CURRENT_THEME: dict[str, str] = {
 
 
 def find_chromium_binary() -> Tuple[Optional[str], str]:
-    """Locate an installed Chromium-based browser executable on Windows.
+    """Locate an installed Chromium-based browser executable on Windows (trusted system installs first).
 
     Returns (executable_path, engine_name).
     """
-    candidates = [
-        ("Chromium", shutil.which("chromium") or shutil.which("chromium.exe") or ""),
-        ("Chrome", shutil.which("chrome") or shutil.which("chrome.exe") or ""),
-        ("Edge", shutil.which("msedge") or shutil.which("msedge.exe") or ""),
-        ("Brave", shutil.which("brave") or shutil.which("brave.exe") or ""),
-    ]
-
     prog = os.environ.get("ProgramFiles", r"C:\Program Files")
     prog86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
     local = os.environ.get("LOCALAPPDATA", "")
@@ -276,17 +285,37 @@ def find_chromium_binary() -> Tuple[Optional[str], str]:
     disk_paths = [
         ("Chrome", os.path.join(prog, "Google", "Chrome", "Application", "chrome.exe")),
         ("Chrome", os.path.join(prog86, "Google", "Chrome", "Application", "chrome.exe")),
-        ("Chrome", os.path.join(local, "Google", "Chrome", "Application", "chrome.exe")),
         ("Edge", os.path.join(prog86, "Microsoft", "Edge", "Application", "msedge.exe")),
         ("Edge", os.path.join(prog, "Microsoft", "Edge", "Application", "msedge.exe")),
         ("Brave", os.path.join(prog, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")),
+        ("Chrome", os.path.join(local, "Google", "Chrome", "Application", "chrome.exe")),
         ("Brave", os.path.join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")),
         ("Chromium", os.path.join(local, "Chromium", "Application", "chrome.exe")),
     ]
-
-    for name, path in candidates + disk_paths:
+    for name, path in disk_paths:
         if path and Path(path).is_file():
             return str(Path(path)), name
+
+    # Fallback to PATH excluding CWD ('.') to prevent binary planting
+    cwd_res = Path.cwd().resolve()
+    safe_path = os.pathsep.join(
+        p for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p.strip() and p.strip() != "."
+    )
+    candidates = [
+        ("Chromium", shutil.which("chromium", path=safe_path) or shutil.which("chromium.exe", path=safe_path) or ""),
+        ("Chrome", shutil.which("chrome", path=safe_path) or shutil.which("chrome.exe", path=safe_path) or ""),
+        ("Edge", shutil.which("msedge", path=safe_path) or shutil.which("msedge.exe", path=safe_path) or ""),
+        ("Brave", shutil.which("brave", path=safe_path) or shutil.which("brave.exe", path=safe_path) or ""),
+    ]
+    for name, path in candidates:
+        if path:
+            try:
+                fp = Path(path)
+                if fp.is_file() and fp.resolve().parent != cwd_res:
+                    return str(fp), name
+            except OSError:
+                continue
     return None, ""
 
 
@@ -299,18 +328,17 @@ def _ensure_start_page() -> Path:
 
 def normalize_browser_target(raw: str) -> str:
     """Turn a user-provided URL or search phrase into a safe URL for Vector Browser."""
-    target = (raw or "").strip()
-    start_uri = _ensure_start_page().as_uri()
+    target = "".join(ch for ch in (raw or "") if ord(ch) >= 32).strip()
     if not target:
-        return start_uri
+        return _ensure_start_page().as_uri()
     low = target.lower()
-    # Explicitly block script/data/arbitrary local file schemes
-    if low.startswith(("javascript:", "vbscript:", "data:")):
-        return start_uri
-    if low.startswith("file://"):
-        return start_uri if target == start_uri else start_uri
+    # Explicitly block script/data/arbitrary local file schemes and any non-http/https scheme
+    if low.startswith(("javascript:", "vbscript:", "data:", "file:")):
+        return _ensure_start_page().as_uri()
     if low.startswith(("http://", "https://")):
         return target
+    if "://" in target:
+        return _ensure_start_page().as_uri()
     if " " not in target and "." in target and not target.startswith("."):
         return "https://" + target
     return "https://www.google.com/search?q=" + urllib.parse.quote_plus(target)
@@ -395,24 +423,40 @@ def _make_com_handler(callback: Callable[[int, int], None]) -> Tuple[_COMHandler
     return handler, vtbl, [f_qi, f_ar, f_rl, f_in]
 
 
+def _parse_version_tuple(dll_path: str) -> Tuple[int, ...]:
+    """Extract numeric version tuple from WebView2 path (e.g. '131.0.2903.86' -> (131, 0, 2903, 86))."""
+    for part in Path(dll_path).parts:
+        if part and all(ch.isdigit() or ch == "." for ch in part) and "." in part:
+            try:
+                return tuple(int(x) for x in part.split(".") if x)
+            except ValueError:
+                pass
+    return (0,)
+
+
 def find_webview2_dll() -> Optional[str]:
-    """Locate Microsoft Edge WebView2's built-in Chromium runtime DLL on Windows."""
+    """Locate Microsoft Edge WebView2's built-in Chromium runtime DLL on Windows (system installs first)."""
     arch = "x64" if struct.calcsize("P") == 8 else "x86"
-    roots = [
+    # Search admin-protected system directories FIRST (prevents LOCALAPPDATA DLL planting!)
+    system_roots = [
         os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
         os.environ.get("ProgramFiles", r"C:\Program Files"),
-        os.environ.get("LOCALAPPDATA", ""),
     ]
-    matches: list[str] = []
-    for base in roots:
-        if not base:
-            continue
-        pattern = os.path.join(base, "Microsoft", "EdgeWebView", "Application", "*", "EBWebView", arch, "EmbeddedBrowserWebView.dll")
-        matches.extend(glob.glob(pattern))
-    if not matches:
-        return None
-    matches.sort()
-    return matches[-1]
+    user_roots = [os.environ.get("LOCALAPPDATA", "")]
+
+    for group in (system_roots, user_roots):
+        matches: list[str] = []
+        for base in group:
+            if not base:
+                continue
+            pattern = os.path.join(
+                base, "Microsoft", "EdgeWebView", "Application", "*", "EBWebView", arch, "EmbeddedBrowserWebView.dll"
+            )
+            matches.extend(glob.glob(pattern))
+        if matches:
+            matches.sort(key=_parse_version_tuple)
+            return matches[-1]
+    return None
 
 
 class EmbeddedChromiumView(tk.Frame):
@@ -580,35 +624,50 @@ class EmbeddedChromiumView(tk.Frame):
         except Exception:
             pass
 
-        # Live-sync CSS variables & SVG logo colors on the Start Page without reloading!
-        if self._ready and self._wv_ptr and self._current_url.startswith("file:///"):
+        # Live-sync CSS variables & SVG logo colors strictly on Vector's Start Page (never arbitrary file:/// pages)
+        if (
+            self._ready
+            and self._wv_ptr
+            and self._current_url.lower() == START_PAGE_PATH.as_uri().lower()
+        ):
             self._inject_start_page_theme_live()
 
     def _inject_start_page_theme_live(self) -> None:
         try:
-            ar, ag, ab = _hex_to_rgb_tuple(self._accent)
-            br, bg_g, bb = _hex_to_rgb_tuple(self._bg_panel, (13, 17, 23))
+            import json
+
+            bg_panel = _sanitize_hex_color(self._bg_panel, "#0D1117")
+            bg_card = _sanitize_hex_color(self._bg_card, "#161B22")
+            border = _sanitize_hex_color(self._border, "#21262D")
+            text_main = _sanitize_hex_color(self._text_main, "#F0F6FC")
+            text_muted = _sanitize_hex_color(self._text_muted, "#8B949E")
+            accent = _sanitize_hex_color(self._accent, "#38BDF8")
+            accent_light = _sanitize_hex_color(getattr(self, "_accent_light", accent), "#BAE6FD")
+            btn_fg = _sanitize_hex_color(getattr(self, "_btn_fg", "#082F49"), "#082F49")
+
+            ar, ag, ab = _hex_to_rgb_tuple(accent)
+            br, bg_g, bb = _hex_to_rgb_tuple(bg_panel, (13, 17, 23))
             is_light = (0.299 * br + 0.587 * bg_g + 0.114 * bb) > 140
             glow_a = (0.14 if is_light else 0.16) if getattr(self, "_ambient_glow", True) else 0.0
-            logo_bg = self._bg_card if is_light else "#0B0F17"
+            logo_bg = bg_card if is_light else "#0B0F17"
             shadow_a = 0.12 if is_light else 0.40
             js = (
                 "(function(){var r=document.documentElement.style;"
-                f"r.setProperty('--bg','{self._bg_panel}');"
-                f"r.setProperty('--card','{self._bg_card}');"
-                f"r.setProperty('--border','{self._border}');"
-                f"r.setProperty('--text','{self._text_main}');"
-                f"r.setProperty('--muted','{self._text_muted}');"
-                f"r.setProperty('--accent','{self._accent}');"
-                f"r.setProperty('--accent2','{getattr(self, '_accent_light', self._accent)}');"
-                f"r.setProperty('--btn-fg','{getattr(self, '_btn_fg', '#082F49')}');"
+                f"r.setProperty('--bg',{json.dumps(bg_panel)});"
+                f"r.setProperty('--card',{json.dumps(bg_card)});"
+                f"r.setProperty('--border',{json.dumps(border)});"
+                f"r.setProperty('--text',{json.dumps(text_main)});"
+                f"r.setProperty('--muted',{json.dumps(text_muted)});"
+                f"r.setProperty('--accent',{json.dumps(accent)});"
+                f"r.setProperty('--accent2',{json.dumps(accent_light)});"
+                f"r.setProperty('--btn-fg',{json.dumps(btn_fg)});"
                 f"r.setProperty('--badge-bg','rgba({ar},{ag},{ab},0.14)');"
                 f"r.setProperty('--badge-border','rgba({ar},{ag},{ab},0.30)');"
                 f"r.setProperty('--glow','rgba({ar},{ag},{ab},{glow_a})');"
-                f"r.setProperty('--logo-bg','{logo_bg}');"
+                f"r.setProperty('--logo-bg',{json.dumps(logo_bg)});"
                 f"r.setProperty('--shadow','rgba(0,0,0,{shadow_a})');"
-                f"var b=document.getElementById('logoBody');if(b)b.setAttribute('fill','{self._accent}');"
-                f"var s=document.getElementById('logoSheen');if(s)s.setAttribute('fill','{getattr(self, '_accent_light', self._accent)}');"
+                f"var b=document.getElementById('logoBody');if(b)b.setAttribute('fill',{json.dumps(accent)});"
+                f"var s=document.getElementById('logoSheen');if(s)s.setAttribute('fill',{json.dumps(accent_light)});"
                 "})();"
             )
             exec_script = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.LPCWSTR, ctypes.c_void_p)(
@@ -690,6 +749,7 @@ class EmbeddedChromiumView(tk.Frame):
             pass
 
     def _show_fallback(self, msg: str) -> None:
+        self._started = False  # Stop 30ms COM pump loop on unrecoverable init failure
         try:
             self._status_lbl.configure(text=msg)
             self._status_lbl.place(relx=0.5, rely=0.45, anchor="center")
@@ -890,14 +950,20 @@ class EmbeddedChromiumView(tk.Frame):
         if not self._ready or not self._wv_ptr:
             return self._current_url
         try:
+            ole32 = ctypes.windll.ole32
+            ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+            ole32.CoTaskMemFree.restype = None
             src = wintypes.LPWSTR()
             hr = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))(self._wv_vtbl()[4])(
                 self._wv_ptr, ctypes.byref(src)
             )
-            if hr >= 0 and src.value:
-                val = str(src.value)
-                ctypes.windll.ole32.CoTaskMemFree(src)
-                return val
+            raw_ptr = ctypes.cast(src, ctypes.c_void_p).value
+            try:
+                if hr >= 0 and src.value:
+                    return str(src.value)
+            finally:
+                if raw_ptr:
+                    ole32.CoTaskMemFree(raw_ptr)
         except Exception:
             pass
         return self._current_url
@@ -910,15 +976,24 @@ class EmbeddedChromiumView(tk.Frame):
             self._url_poll_job = None
             if not self._ready or not self._wv_ptr:
                 return
-            if self._visible and self.focus_get() != self._url_entry:
-                src = self.get_current_url()
-                if src and src != self._current_url:
-                    self._current_url = src
-                    self._url_var.set("" if src.startswith("file:///") else src)
             try:
-                self._url_poll_job = self.after(700, _poll)
+                try:
+                    focused = self.focus_get()
+                except (KeyError, tk.TclError):
+                    focused = None
+                if self._visible and focused != self._url_entry:
+                    src = self.get_current_url()
+                    if src and src != self._current_url:
+                        self._current_url = src
+                        self._url_var.set("" if src.startswith("file:///") else src)
             except Exception:
                 pass
+            finally:
+                if self._ready and self._wv_ptr:
+                    try:
+                        self._url_poll_job = self.after(700, _poll)
+                    except Exception:
+                        pass
 
         try:
             self._url_poll_job = self.after(700, _poll)
@@ -926,6 +1001,7 @@ class EmbeddedChromiumView(tk.Frame):
             pass
 
     def close(self) -> None:
+        self._started = False
         if self._pump_job is not None:
             try:
                 self.after_cancel(self._pump_job)
@@ -938,6 +1014,18 @@ class EmbeddedChromiumView(tk.Frame):
             except Exception:
                 pass
             self._url_poll_job = None
+        for pending_attr in ("_pending_ctrl", "_pending_env"):
+            pending = getattr(self, pending_attr, None)
+            setattr(self, pending_attr, None)
+            if pending and pending[1]:
+                try:
+                    vt_p = ctypes.cast(
+                        ctypes.cast(pending[1], ctypes.POINTER(ctypes.c_void_p))[0],
+                        ctypes.POINTER(ctypes.c_void_p),
+                    )
+                    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt_p[2])(pending[1])
+                except Exception:
+                    pass
         if self._ctrl_ptr:
             try:
                 vt = self._ctrl_vtbl()

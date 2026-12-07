@@ -70,24 +70,37 @@ def _build_preset_wav(preset: str, volume_pct: int) -> bytes:
     return buf.getvalue()
 
 
+MAX_CUSTOM_WAV_BYTES = 5 * 1024 * 1024  # 5 MB safety cap against OOM
+
+
 def _scale_custom_wav(wav_path: Path, volume_pct: int) -> Optional[bytes]:
-    """Load a user-selected 16-bit PCM .wav file and scale it by volume_pct."""
+    """Load a user-selected 16-bit PCM .wav file and scale it in-place with array('h') (low RAM)."""
+    import array
+
     try:
+        if wav_path.stat().st_size > MAX_CUSTOM_WAV_BYTES:
+            return None
         with wave.open(str(wav_path), "rb") as wf:
             params = wf.getparams()
             if params.sampwidth != 2 or params.nchannels not in (1, 2):
                 return wav_path.read_bytes()
-            raw = wf.readframes(params.nframes)
+            max_frames = min(params.nframes, MAX_CUSTOM_WAV_BYTES // max(2, params.nchannels * 2))
+            raw = wf.readframes(max_frames)
         scale = max(0.0, min(1.0, volume_pct / 100.0))
         if scale >= 0.99:
             return wav_path.read_bytes()
-        count = len(raw) // 2
-        samples = struct.unpack(f"<{count}h", raw)
-        scaled = struct.pack(f"<{count}h", *(max(-32767, min(32767, int(s * scale))) for s in samples))
+        even_len = (len(raw) // 2) * 2
+        if even_len <= 0:
+            return None
+        arr = array.array("h")
+        arr.frombytes(memoryview(raw)[:even_len])
+        scaled = array.array("h", (max(-32767, min(32767, int(s * scale))) for s in arr))
         buf = io.BytesIO()
         with wave.open(buf, "wb") as out:
-            out.setparams(params)
-            out.writeframes(scaled)
+            out.setnchannels(params.nchannels)
+            out.setsampwidth(2)
+            out.setframerate(params.framerate)
+            out.writeframes(scaled.tobytes())
         return buf.getvalue()
     except Exception:
         return None
@@ -141,14 +154,35 @@ class ToastNotifier:
         self.config = config
         self._anchor_provider = anchor_provider
         self._active_toasts: list[tk.Toplevel] = []
+        self._closed = False
 
     def set_anchor_provider(self, provider: Optional[Callable[[], Tuple[int, int, int, int]]]) -> None:
         self._anchor_provider = provider
 
+    def close_all(self) -> None:
+        """Dismiss and destroy all active toast windows cleanly on shutdown."""
+        self._closed = True
+        for win in list(self._active_toasts):
+            try:
+                if win.winfo_exists():
+                    win.destroy()
+            except Exception:
+                pass
+        self._active_toasts.clear()
+
     def show(self, title: str, message: str, duration_ms: int = 5500) -> None:
-        self.root.after(0, lambda: self._show_ui(title, message, duration_ms))
+        if self._closed:
+            return
+        try:
+            self.root.after(0, lambda: self._show_ui(title, message, duration_ms))
+        except Exception:
+            pass
 
     def _show_ui(self, title: str, message: str, duration_ms: int) -> None:
+        if self._closed:
+            return
+        # Prune any externally destroyed toasts to prevent memory leaks
+        self._active_toasts = [t for t in self._active_toasts if t.winfo_exists()]
         play_notification_sound(
             int(self.config.notif_volume),
             preset=self.config.notif_sound,
@@ -255,16 +289,16 @@ class ToastNotifier:
         in_steps = 10
 
         def _animate_in(step: int = 1) -> None:
-            if state["closing"] or not win.winfo_exists():
+            if self._closed or state["closing"] or not win.winfo_exists():
                 return
             t = step / in_steps
             ease = 1.0 - (1.0 - t) ** 3
             cur_y = int(round(start_y - 16 * ease))
-            win.geometry(f"{self.TOAST_W}x{h}+{x}+{cur_y}")
             try:
+                win.geometry(f"{self.TOAST_W}x{h}+{x}+{cur_y}")
                 win.attributes("-alpha", min(0.97, 0.97 * ease))
             except Exception:
-                pass
+                return
             if step < in_steps:
                 state["anim"] = self.root.after(16, lambda: _animate_in(step + 1))
             else:
@@ -274,16 +308,20 @@ class ToastNotifier:
         out_steps = 9
 
         def _animate_out(step: int = 1) -> None:
-            if not win.winfo_exists():
+            if self._closed or not win.winfo_exists():
+                if win in self._active_toasts:
+                    self._active_toasts.remove(win)
                 return
             t = step / out_steps
             ease = t * t
             cur_y = int(round(target_y + 14 * ease))
-            win.geometry(f"{self.TOAST_W}x{h}+{x}+{cur_y}")
             try:
+                win.geometry(f"{self.TOAST_W}x{h}+{x}+{cur_y}")
                 win.attributes("-alpha", max(0.0, 0.97 * (1.0 - ease)))
             except Exception:
-                pass
+                if win in self._active_toasts:
+                    self._active_toasts.remove(win)
+                return
             if step < out_steps:
                 state["anim"] = self.root.after(15, lambda: _animate_out(step + 1))
             else:

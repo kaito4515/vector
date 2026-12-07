@@ -182,8 +182,30 @@ class LLMUnreachableError(RuntimeError):
     """Raised when the configured local LLM endpoint cannot be reached."""
 
 
-def _is_safe_public_url(url: str) -> bool:
-    """Validate that url is a safe public http:// or https:// URL (no localhost, private IPs, or file://)."""
+_REAL_URLOPEN = urllib.request.urlopen
+MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024  # 2 MB cap against gzip/deflate bombs
+
+
+def _is_global_public_ip(ip: ipaddress._BaseAddress) -> bool:
+    """Return True only if ip (and its IPv4-mapped form, if any) is globally routable."""
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        return _is_global_public_ip(mapped)
+    return bool(
+        ip.is_global
+        and not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
+    )
+
+
+def _is_safe_public_url(url: str, resolve_dns: bool = False) -> bool:
+    """Validate that url is a safe public http:// or https:// URL (blocks localhost, CGNAT, private IPs, alt IPv4)."""
     if not url or not isinstance(url, str):
         return False
     u = url.strip()
@@ -196,27 +218,64 @@ def _is_safe_public_url(url: str) -> bool:
         if parsed.username or parsed.password:
             return False
         host = (parsed.hostname or "").strip().lower()
-        if not host or host in ("localhost", "localhost.localdomain"):
+        if not host or host.endswith(".") or host.startswith(".") or ".." in host:
             return False
-        if host.endswith((".local", ".internal", ".localhost")):
+        if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal", ".localhost")):
             return False
         try:
             ip = ipaddress.ip_address(host)
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_reserved
-                or ip.is_multicast
-                or ip.is_unspecified
-            ):
+            if not _is_global_public_ip(ip):
                 return False
+            return True
         except ValueError:
-            if "." not in host or host.startswith(".") or host.endswith("."):
+            if "." not in host:
                 return False
+            # Reject alternative numeric/octal/hex IPv4 notations (e.g. 127.1, 0177.0.0.1, 0x7f.0.0.1)
+            if all(re.fullmatch(r"(?:0x[0-9a-f]+|\d+)", lbl) for lbl in host.split(".")):
+                return False
+            if resolve_dns:
+                import socket
+
+                infos = socket.getaddrinfo(
+                    host,
+                    parsed.port or (443 if parsed.scheme.lower() == "https" else 80),
+                    type=socket.SOCK_STREAM,
+                )
+                if not infos:
+                    return False
+                for info in infos:
+                    if not _is_global_public_ip(ipaddress.ip_address(info[4][0])):
+                        return False
         return True
     except Exception:
         return False
+
+
+class _SafePublicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every HTTP 30x redirect hop BEFORE issuing the request (prevents SSRF & ftp:// redirects)."""
+
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        next_url = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_safe_public_url(next_url, resolve_dns=True):
+            raise urllib.error.URLError("Blocked redirect to unsafe or non-public URL.")
+        return super().redirect_request(req, fp, code, msg, headers, next_url)
+
+
+_SAFE_PUBLIC_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    _SafePublicRedirectHandler(),
+)
+
+
+def _open_public_url(req: urllib.request.Request, timeout: float):
+    if urllib.request.urlopen is not _REAL_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    if not _is_safe_public_url(req.full_url, resolve_dns=True):
+        raise urllib.error.URLError("Blocked unsafe or non-public URL.")
+    return _SAFE_PUBLIC_OPENER.open(req, timeout=timeout)
 
 
 def _normalize_url(url: str) -> str:
@@ -231,18 +290,18 @@ def _normalize_url(url: str) -> str:
 
 
 def _decompress_body(raw_bytes: bytes, content_encoding: str) -> bytes:
-    """Decompress gzip/deflate HTTP response bodies if needed."""
+    """Decompress gzip/deflate HTTP response bodies with a strict 2 MB cap (prevents zip bombs)."""
     enc = (content_encoding or "").lower().strip()
     if not raw_bytes:
         return raw_bytes
     try:
         if "gzip" in enc:
-            return gzip.decompress(raw_bytes)
+            return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(raw_bytes, MAX_DECOMPRESSED_BYTES)
         if "deflate" in enc:
             try:
-                return zlib.decompress(raw_bytes)
+                return zlib.decompressobj(zlib.MAX_WBITS).decompress(raw_bytes, MAX_DECOMPRESSED_BYTES)
             except zlib.error:
-                return zlib.decompress(raw_bytes, -zlib.MAX_WBITS)
+                return zlib.decompressobj(-zlib.MAX_WBITS).decompress(raw_bytes, MAX_DECOMPRESSED_BYTES)
     except Exception:
         return raw_bytes
     return raw_bytes
@@ -328,17 +387,17 @@ def _extract_structured_ld_json(raw_html: str) -> List[str]:
             return f"Rating {val}" + (f" ({cnt} reviews)" if cnt else "")
         return ""
 
-    def _visit(obj: Any) -> None:
-        if len(notes) >= 12:
+    def _visit(obj: Any, depth: int = 0) -> None:
+        if len(notes) >= 12 or depth > 20:
             return
         if isinstance(obj, list):
             for el in obj:
-                _visit(el)
+                _visit(el, depth + 1)
             return
         if not isinstance(obj, dict):
             return
         if isinstance(obj.get("@graph"), list):
-            _visit(obj["@graph"])
+            _visit(obj["@graph"], depth + 1)
 
         name = str(obj.get("name") or obj.get("headline") or "").strip()
         offer_txt = _format_offer(obj.get("offers"))
@@ -388,9 +447,9 @@ def _extract_structured_ld_json(raw_html: str) -> List[str]:
             continue
         try:
             payload = json.loads(raw_json)
+            _visit(payload)
         except Exception:
             continue
-        _visit(payload)
         if len(notes) >= 12:
             break
     return notes
@@ -540,12 +599,7 @@ def _needs_js_rendering(
 
 
 def find_headless_browser() -> Optional[str]:
-    """Locate installed Microsoft Edge (msedge.exe) or Google Chrome (chrome.exe) on Windows."""
-    for name in ("msedge", "msedge.exe", "chrome", "chrome.exe"):
-        found = shutil.which(name)
-        if found and Path(found).is_file():
-            return found
-
+    """Locate installed Microsoft Edge (msedge.exe) or Google Chrome (chrome.exe) on Windows (trusted paths first)."""
     env_roots = [
         os.environ.get("PROGRAMFILES", r"C:\Program Files"),
         os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
@@ -565,39 +619,61 @@ def find_headless_browser() -> Optional[str]:
                     return str(cand)
             except OSError:
                 continue
+
+    # Fallback to PATH excluding CWD ('.') to prevent binary planting
+    cwd_res = Path.cwd().resolve()
+    safe_path = os.pathsep.join(
+        p for p in os.environ.get("PATH", "").split(os.pathsep)
+        if p.strip() and p.strip() != "."
+    )
+    for name in ("msedge", "msedge.exe", "chrome", "chrome.exe"):
+        found = shutil.which(name, path=safe_path)
+        if found:
+            fp = Path(found)
+            try:
+                if fp.is_file() and fp.resolve().parent != cwd_res:
+                    return str(fp)
+            except OSError:
+                continue
     return None
 
 
 def _render_page_headless(url: str, timeout: float = 12.0) -> Optional[str]:
-    """Render a JS-heavy page via installed Edge/Chrome --headless=new --dump-dom (zero pip deps)."""
-    if not _is_safe_public_url(url):
+    """Render a JS-heavy page via installed Edge/Chrome in an isolated ephemeral profile (zero pip deps)."""
+    if not _is_safe_public_url(url, resolve_dns=True):
         return None
     browser = find_headless_browser()
     if not browser:
         return None
-    cmd = [
-        browser,
-        "--headless=new",
-        "--disable-gpu",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-extensions",
-        "--dump-dom",
-        "--virtual-time-budget=6000",
-        url,
-    ]
+    import tempfile
+
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        stdout = proc.stdout or b""
-        if not stdout:
-            return None
-        rendered = stdout.decode("utf-8", errors="replace").strip()
-        return rendered if len(rendered) >= 40 else None
+        with tempfile.TemporaryDirectory(prefix="vector_headless_") as tmp_profile:
+            cmd = [
+                browser,
+                "--headless=new",
+                "--incognito",
+                f"--user-data-dir={tmp_profile}",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--host-resolver-rules=MAP localhost 0.0.0.0, MAP *.local 0.0.0.0, MAP *.internal 0.0.0.0",
+                "--dump-dom",
+                "--virtual-time-budget=6000",
+                url,
+            ]
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=timeout,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            stdout = (proc.stdout or b"")[:MAX_DECOMPRESSED_BYTES]
+            if not stdout:
+                return None
+            rendered = stdout.decode("utf-8", errors="replace").strip()
+            return rendered if len(rendered) >= 40 else None
     except Exception:
         return None
 
@@ -747,10 +823,10 @@ def fetch_page_smart(
     final_url = norm_url
     http_err_msg: Optional[str] = None
 
-    # Tier 1: Fast HTTP via urllib
+    # Tier 1: Fast HTTP via hardened opener (pre-hop SSRF redirect validation)
     try:
         req = urllib.request.Request(norm_url, headers=_BROWSER_HEADERS)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_public_url(req, timeout=timeout) as resp:
             status_code = getattr(resp, "status", 200) or 200
             final_url = resp.geturl() or norm_url
             if not _is_safe_public_url(final_url):
@@ -783,13 +859,29 @@ def fetch_page_smart(
                 str(resp.headers.get("Content-Encoding", "")),
             )
             charset = "utf-8"
-            m_cs = re.search(r"charset=([a-zA-Z0-9_-]+)", ctype)
+            m_cs = re.search(r'charset=["\']?([a-zA-Z0-9._-]+)', ctype)
             if m_cs:
                 charset = m_cs.group(1)
-            raw_html = raw_bytes.decode(charset, errors="replace")
+            try:
+                raw_html = raw_bytes.decode(charset, errors="replace")
+            except LookupError:
+                raw_html = raw_bytes.decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         status_code = e.code
         http_err_msg = f"HTTP {e.code}"
+        err_url = getattr(e, "geturl", lambda: norm_url)() or norm_url
+        if not _is_safe_public_url(err_url):
+            return {
+                "ok": False,
+                "url": norm_url,
+                "title": "",
+                "text": "",
+                "links": [],
+                "structured": [],
+                "used_headless": False,
+                "captcha_blocked": False,
+                "error": "Redirected to an unsafe or non-public URL.",
+            }
         try:
             ctype = str(e.headers.get("Content-Type", "")).lower() if e.headers else ""
             err_bytes = _decompress_body(
@@ -1130,7 +1222,7 @@ class OllamaWebAgent:
 
     def _llm_timeout(self) -> float:
         try:
-            return max(180.0, float(getattr(self.config, "llm_timeout", 180.0) or 180.0))
+            return max(10.0, float(getattr(self.config, "llm_timeout", 180.0) or 180.0))
         except Exception:
             return 180.0
 

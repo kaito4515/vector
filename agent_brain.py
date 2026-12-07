@@ -805,7 +805,8 @@ class LocalAgentBrain:
             return [ActionStep("reply", {"message": msg}, "Model status")], "python-engine"
 
         # 3. Deterministic rule-based Python commands (desktop, utility, math, plugin keywords, help)
-        rule_steps = self._plan_rule_based(text)
+        # Never call LLM fallback from plan_python_only (runs synchronously on the UI thread!)
+        rule_steps = self._plan_rule_based(text, allow_llm=False)
         if not rule_steps:
             return None
         if any(s.action in self._LLM_ONLY_ACTIONS for s in rule_steps):
@@ -1077,14 +1078,50 @@ class LocalAgentBrain:
         re.IGNORECASE,
     )
 
+    _ALLOWED_LLM_ACTIONS = frozenset({
+        "reply", "move_cursor", "click", "scroll", "type_text", "press_key", "hotkey",
+        "wait", "open_app", "close_app", "open_url", "web_search", "research_topic",
+        "write_with_me", "edit_action", "volume", "screenshot", "copy_text",
+        "calculate", "time_now", "create_file", "list_files", "add_note", "list_notes",
+        "delete_note", "add_reminder", "list_reminders", "clear_chat", "list_clips",
+        "copy_clip", "organize_folder", "notify", "timer", "demo_patrol",
+        "minimize_all", "switch_window", "resource_usage", "speed_test",
+        "send_whatsapp", "send_discord",
+    })
+    _BLOCKED_LLM_SHELL_APPS = frozenset({
+        "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe",
+        "mshta", "mshta.exe", "wscript", "wscript.exe", "cscript", "cscript.exe",
+        "regedit", "regedit.exe", "reg", "reg.exe", "rundll32", "rundll32.exe",
+        "certutil", "certutil.exe", "bitsadmin", "bitsadmin.exe",
+    })
+    _BLOCKED_LLM_HOTKEYS = frozenset({
+        ("win", "r"), ("win", "x"), ("alt", "f4"), ("ctrl", "shift", "esc"),
+    })
+
     def _sanitize_llm_steps(self, prompt: str, steps: List[ActionStep]) -> List[ActionStep]:
-        """Fix common mistakes from small local LLMs (e.g. 1B models) using prompt context."""
+        """Enforce strict action allowlist and fix common mistakes from small local LLMs."""
         p_low = prompt.lower()
         wants_docs = bool(re.search(r"\b(?:in|on|to)\s+(?:google\s+)?docs\b", p_low))
         wants_compose = bool(
             re.search(r"\b(?:write(?:\s+down)?|draft|compose)\s+(?:a|an)\s+(?:short\s+|brief\s+|detailed\s+)?(?:essay|paragraph|report|article|summary|intro|introduction|outline|story|poem)\b", p_low)
             or re.search(r"\b(?:help\s+me\s+write|write\s+with\s+me|co-?write)\b", p_low)
         )
+
+        # 1. Strict action allowlist (blocks update_vector, run_plugin_*, exit_app, doc_qa, record_*, etc.)
+        allowed_steps: List[ActionStep] = []
+        for st in steps:
+            if st.action not in self._ALLOWED_LLM_ACTIONS:
+                continue
+            if st.action == "hotkey":
+                ks = tuple(str(k).strip().lower() for k in (st.params.get("keys") or []))
+                if ks in self._BLOCKED_LLM_HOTKEYS:
+                    continue
+            if st.action == "open_app":
+                app_low = str(st.params.get("app", "")).strip().lower()
+                if app_low in self._BLOCKED_LLM_SHELL_APPS or "://" in app_low or app_low.startswith(("\\\\", "//")):
+                    continue
+            allowed_steps.append(st)
+        steps = allowed_steps
 
         # Clean research/search queries and remember topic
         inferred_topic: Optional[str] = None
@@ -1107,20 +1144,21 @@ class LocalAgentBrain:
                 if "use_web" not in st.params:
                     st.params["use_web"] = True
 
-        # Drop hallucinated/repeated open_app or close_app steps for apps not mentioned in the current prompt
-        allow_repeat = bool(re.search(r"\b(?:again|repeat|reopen|same)\b", p_low))
-        if not allow_repeat:
-            filtered: List[ActionStep] = []
-            for st in steps:
-                if st.action in ("open_app", "close_app"):
-                    app_name = str(st.params.get("app", "")).strip().lower()
-                    # Keep only if the app name (or a meaningful word from it) appears in the current prompt
-                    tokens = [tok for tok in re.split(r"[\s._-]+", app_name) if len(tok) >= 2]
-                    if app_name and (app_name in p_low or any(tok in p_low for tok in tokens)):
-                        filtered.append(st)
-                    continue
-                filtered.append(st)
-            steps = filtered
+        # Drop hallucinated/injected open_app or close_app steps for apps not explicitly mentioned in the prompt
+        filtered: List[ActionStep] = []
+        prompt_words = set(re.findall(r"[a-z0-9]+", p_low))
+        for st in steps:
+            if st.action in ("open_app", "close_app"):
+                app_name = str(st.params.get("app", "")).strip().lower()
+                tokens = [tok for tok in re.split(r"[\s._-]+", app_name) if len(tok) >= 2 and tok != "exe"]
+                if app_name and (
+                    re.search(rf"\b{re.escape(app_name)}\b", p_low)
+                    or any(tok in prompt_words for tok in tokens)
+                ):
+                    filtered.append(st)
+                continue
+            filtered.append(st)
+        steps = filtered
 
         # Detect small-LLM pattern: web_search/research + open_url(docs) + type_text("an essay on google docs")
         has_type = any(st.action == "type_text" for st in steps)
@@ -1158,14 +1196,14 @@ class LocalAgentBrain:
                     return None
         return None
 
-    def _plan_rule_based(self, text: str) -> List[ActionStep]:
+    def _plan_rule_based(self, text: str, allow_llm: bool = True) -> List[ActionStep]:
         # Split chained instructions like "open notepad and type hello world"
         # Avoid splitting inside quotes or after "type ..." / "write ..."
         clauses = self._split_clauses(text)
         steps: List[ActionStep] = []
         context_topic: Optional[str] = self._last_research_topic
         for idx, clause in enumerate(clauses):
-            clause_steps = self._parse_single_clause(clause)
+            clause_steps = self._parse_single_clause(clause, allow_llm=allow_llm)
             for st in clause_steps:
                 if st.action in ("research_topic", "web_search"):
                     q = self.extract_clean_topic(str(st.params.get("query", "")))
@@ -1269,7 +1307,7 @@ class LocalAgentBrain:
         s = re.sub(r"\s{2,}", " ", s).strip()
         return s
 
-    def _parse_single_clause(self, clause: str) -> List[ActionStep]:
+    def _parse_single_clause(self, clause: str, allow_llm: bool = True) -> List[ActionStep]:
         clause = self._strip_conversational_prefix(clause)
         clause = self._normalize_slang_command(clause)
         low = clause.lower().strip()
@@ -1696,7 +1734,9 @@ class LocalAgentBrain:
         if m:
             return [ActionStep("calculate", {"expression": m.group(1).strip()}, "Calculating")]
         if re.fullmatch(r"[\d\s\+\-\*\/\(\)\.%]+", clause) and any(op in clause for op in "+-*/"):
-            return [ActionStep("calculate", {"expression": clause}, "Calculating")]
+            # Do not treat ISO dates like '2026-12-07' or phone numbers '555-0199' as subtraction math
+            if not re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", clause.strip()):
+                return [ActionStep("calculate", {"expression": clause}, "Calculating")]
 
         # Copy to clipboard
         m = re.match(r"^copy\s+(.+?)(?:\s+to\s+clipboard)?$", clause, re.IGNORECASE)
@@ -1802,7 +1842,11 @@ class LocalAgentBrain:
         )
         if m_research:
             topic_raw = m_research.group(1).strip()
-            clean_q = self.extract_topic_with_llm_fallback(clause) if self.config.use_local_llm else self.extract_clean_topic(clause)
+            clean_q = (
+                self.extract_topic_with_llm_fallback(clause)
+                if (allow_llm and self.config.use_local_llm)
+                else self.extract_clean_topic(clause)
+            )
             if "write" in low:
                 open_target = "docs" if re.search(r"\b(?:in|on|to)\s+(?:google\s+)?docs\b", low) else ""
                 return [
@@ -1832,14 +1876,14 @@ class LocalAgentBrain:
             # Automatically research real facts online for informational topics (unless email/letter/poem)
             is_personal = bool(re.search(r"\b(?:email|letter|poem)\b", low))
             use_web = (not is_personal) or bool(re.search(r"\b(?:web|internet|online|sources|facts|research)\b", low))
-            if re.search(r"\b(?:in|on|to)\s+(?:google\s+)?docs\b", low):
-                open_target = "docs"
-                full_topic = re.sub(r"\s+(?:in|on|to)\s+(?:google\s+)?docs\b", "", full_topic, flags=re.IGNORECASE).strip()
             m_doc_named = re.search(r"\b(?:in|on|to)\s+docs\.([a-zA-Z0-9 _-]+)", clause, re.IGNORECASE)
             doc_name = m_doc_named.group(1).strip() if m_doc_named else ""
             if doc_name:
                 open_target = "docs"
                 full_topic = re.sub(r"\s+(?:in|on|to)\s+docs\.[a-zA-Z0-9 _-]+", "", full_topic, flags=re.IGNORECASE).strip()
+            elif re.search(r"\b(?:in|on|to)\s+(?:google\s+)?docs\b", low):
+                open_target = "docs"
+                full_topic = re.sub(r"\s+(?:in|on|to)\s+(?:google\s+)?docs\b", "", full_topic, flags=re.IGNORECASE).strip()
             params = {"topic": full_topic, "open_target": open_target, "use_web": use_web}
             if doc_name:
                 params["doc_name"] = doc_name

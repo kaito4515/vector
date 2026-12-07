@@ -25,12 +25,13 @@ import winreg
 import zlib
 
 user32 = ctypes.windll.user32
+gdi32 = ctypes.windll.gdi32
 kernel32 = ctypes.windll.kernel32
 shcore = getattr(ctypes.windll, "shcore", None)
 dwmapi = getattr(ctypes.windll, "dwmapi", None)
 psapi = getattr(ctypes.windll, "psapi", None)
 
-# Explicit 64-bit-safe Win32 clipboard & memory prototypes (prevents 64-bit pointer truncation!)
+# Explicit 64-bit-safe Win32 prototypes at import time (prevents 64-bit HWND/HDC/HBITMAP/pointer truncation!)
 user32.OpenClipboard.argtypes = [wintypes.HWND]
 user32.OpenClipboard.restype = wintypes.BOOL
 user32.CloseClipboard.argtypes = []
@@ -39,6 +40,8 @@ user32.EmptyClipboard.argtypes = []
 user32.EmptyClipboard.restype = wintypes.BOOL
 user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
 user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterClipboardFormatW.restype = wintypes.UINT
 user32.GetClipboardData.argtypes = [wintypes.UINT]
 user32.GetClipboardData.restype = ctypes.c_void_p
 user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
@@ -46,12 +49,79 @@ user32.SetClipboardData.restype = ctypes.c_void_p
 user32.GetClipboardSequenceNumber.argtypes = []
 user32.GetClipboardSequenceNumber.restype = wintypes.DWORD
 
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = ctypes.c_void_p
+user32.ReleaseDC.argtypes = [wintypes.HWND, ctypes.c_void_p]
+user32.ReleaseDC.restype = ctypes.c_int
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowW.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+user32.GetWindowRect.restype = wintypes.BOOL
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = wintypes.LONG
+user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+user32.SetWindowLongW.restype = wintypes.LONG
+user32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_ubyte, wintypes.DWORD]
+user32.SetLayeredWindowAttributes.restype = wintypes.BOOL
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsWindowVisible.restype = wintypes.BOOL
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.IsIconic.restype = wintypes.BOOL
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostThreadMessageW.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+user32.PeekMessageW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+user32.PeekMessageW.restype = wintypes.BOOL
+user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+user32.RegisterHotKey.restype = wintypes.BOOL
+user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.UnregisterHotKey.restype = wintypes.BOOL
+
+gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+gdi32.SelectObject.restype = ctypes.c_void_p
+gdi32.SetStretchBltMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+gdi32.SetStretchBltMode.restype = ctypes.c_int
+gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+gdi32.DeleteObject.restype = wintypes.BOOL
+gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+gdi32.DeleteDC.restype = wintypes.BOOL
+
 kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
 kernel32.GlobalAlloc.restype = ctypes.c_void_p
 kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
 kernel32.GlobalLock.restype = ctypes.c_void_p
 kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
 kernel32.GlobalUnlock.restype = wintypes.BOOL
+kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+kernel32.GlobalFree.restype = ctypes.c_void_p
+kernel32.GetCurrentThreadId.argtypes = []
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+if dwmapi is not None:
+    try:
+        dwmapi.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+    except Exception:
+        pass
 
 # Window styles
 GWL_EXSTYLE = -20
@@ -535,10 +605,23 @@ def render_radial_glow_window(
             )
             return ok
         finally:
-            gdi32.SelectObject(mem_dc, old_bmp)
-            gdi32.DeleteObject(hbmp)
-            gdi32.DeleteDC(mem_dc)
-            user32.ReleaseDC(0, screen_dc)
+            try:
+                if old_bmp:
+                    gdi32.SelectObject(mem_dc, old_bmp)
+            except Exception:
+                pass
+            try:
+                gdi32.DeleteObject(hbmp)
+            except Exception:
+                pass
+            try:
+                gdi32.DeleteDC(mem_dc)
+            except Exception:
+                pass
+            try:
+                user32.ReleaseDC(0, screen_dc)
+            except Exception:
+                pass
     except Exception:
         return False
 
@@ -620,19 +703,25 @@ def scroll_at(x: int, y: int, amount: int = -360, restore_cursor: bool = False) 
 
 
 def type_text(text: str, char_delay: float = 0.012) -> None:
-    """Type Unicode text into the currently focused window using SendInput."""
+    """Type Unicode text (including non-BMP emoji via UTF-16 surrogate pairs) using SendInput."""
     for ch in text:
         if ch == "\n":
             press_key("enter")
             time.sleep(char_delay)
             continue
-        code = ord(ch)
-        down = INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0, wScan=code, dwFlags=KEYEVENTF_UNICODE))
-        up = INPUT(
-            type=INPUT_KEYBOARD,
-            ki=KEYBDINPUT(wVk=0, wScan=code, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
-        )
-        _send_inputs(down, up)
+        encoded = ch.encode("utf-16-le")
+        inputs_batch: List[INPUT] = []
+        for i in range(0, len(encoded), 2):
+            code_unit = int.from_bytes(encoded[i : i + 2], "little")
+            inputs_batch.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(wVk=0, wScan=code_unit, dwFlags=KEYEVENTF_UNICODE)))
+            inputs_batch.append(
+                INPUT(
+                    type=INPUT_KEYBOARD,
+                    ki=KEYBDINPUT(wVk=0, wScan=code_unit, dwFlags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+                )
+            )
+        if inputs_batch:
+            _send_inputs(*inputs_batch)
         if char_delay > 0:
             time.sleep(char_delay)
 
@@ -670,25 +759,68 @@ def press_hotkey(*keys: str) -> None:
 
 
 def copy_to_clipboard(text: str) -> None:
-    """Copy UTF-16 text to the Windows clipboard."""
+    """Copy UTF-16 text (including non-BMP surrogate pairs) safely to the Windows clipboard."""
     CF_UNICODETEXT = 13
     GMEM_MOVEABLE = 0x0002
-    data = text + "\x00"
-    byte_count = len(data) * 2
+    buf = ctypes.create_unicode_buffer(text)
+    byte_count = ctypes.sizeof(buf)
 
     if not user32.OpenClipboard(0):
         return
     try:
         user32.EmptyClipboard()
         h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, byte_count)
+        if not h_mem:
+            return
         ptr = kernel32.GlobalLock(h_mem)
+        if not ptr:
+            kernel32.GlobalFree(h_mem)
+            return
         try:
-            ctypes.memmove(ptr, ctypes.create_unicode_buffer(text), byte_count)
-        finally:
+            ctypes.memmove(ptr, buf, byte_count)
+        except Exception:
             kernel32.GlobalUnlock(h_mem)
-        user32.SetClipboardData(CF_UNICODETEXT, h_mem)
+            kernel32.GlobalFree(h_mem)
+            return
+        kernel32.GlobalUnlock(h_mem)
+        if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+            kernel32.GlobalFree(h_mem)
     finally:
         user32.CloseClipboard()
+
+
+_CLIP_EXCLUDE_FMT: Optional[int] = None
+_CLIP_HISTORY_FMT: Optional[int] = None
+
+
+def is_clipboard_excluded_from_history() -> bool:
+    """Respect Windows password-manager privacy markers (Bitwarden, 1Password, KeePass, etc.)."""
+    global _CLIP_EXCLUDE_FMT, _CLIP_HISTORY_FMT
+    try:
+        if _CLIP_EXCLUDE_FMT is None:
+            _CLIP_EXCLUDE_FMT = int(user32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"))
+        if _CLIP_HISTORY_FMT is None:
+            _CLIP_HISTORY_FMT = int(user32.RegisterClipboardFormatW("CanIncludeInClipboardHistory"))
+        if _CLIP_EXCLUDE_FMT and user32.IsClipboardFormatAvailable(_CLIP_EXCLUDE_FMT):
+            return True
+        if _CLIP_HISTORY_FMT and user32.IsClipboardFormatAvailable(_CLIP_HISTORY_FMT):
+            if user32.OpenClipboard(0):
+                try:
+                    h = user32.GetClipboardData(_CLIP_HISTORY_FMT)
+                    if h:
+                        ptr = kernel32.GlobalLock(h)
+                        if ptr:
+                            try:
+                                val = ctypes.c_uint32.from_address(ptr).value
+                                if val == 0:
+                                    return True
+                            finally:
+                                kernel32.GlobalUnlock(h)
+                finally:
+                    user32.CloseClipboard()
+    except Exception:
+        pass
+    return False
 
 
 def get_clipboard_sequence_number() -> int:
@@ -837,7 +969,7 @@ class GlobalHotkeyListener:
             if not ok:
                 return
             try:
-                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+                while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                     if msg.message == WM_HOTKEY and msg.wParam == 1:
                         try:
                             self._on_trigger()
@@ -926,12 +1058,12 @@ def organize_folder(folder_path: Path, dry_run: bool = False) -> Tuple[int, Dict
 def _extract_pdf_text_basic(pdf_bytes: bytes) -> str:
     """Lightweight pure-Python text extractor for uncompressed & FlateDecode PDF streams."""
     chunks: List[str] = []
-    # Decompress FlateDecode streams
+    # Decompress FlateDecode streams with a strict 2 MB per-stream cap (prevents PDF zip-bombs)
     for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.DOTALL):
         stream_data = m.group(1)
         decoded = stream_data
         try:
-            decoded = zlib.decompress(stream_data)
+            decoded = zlib.decompressobj().decompress(stream_data, 2_000_000)
         except Exception:
             pass
         # Extract literal strings inside (...) before Tj / TJ operators
@@ -947,10 +1079,15 @@ def _extract_pdf_text_basic(pdf_bytes: bytes) -> str:
     return re.sub(r"\s{3,}", " ", text).strip()
 
 
+MAX_DOC_READ_BYTES = 20 * 1024 * 1024  # 20 MB cap against OOM
+
+
 def extract_document_text(file_path: Path, max_chars: int = 24000) -> str:
     """Extract readable text from a local document (.txt, .md, .csv, .json, .py, .pdf, etc.)."""
     if not file_path.exists() or not file_path.is_file():
         raise FileNotFoundError(f"File not found: {file_path}")
+    if file_path.stat().st_size > MAX_DOC_READ_BYTES:
+        raise ValueError(f"File '{file_path.name}' exceeds the 20 MB document read limit.")
 
     ext = file_path.suffix.lower()
     if ext == ".pdf":
@@ -1060,7 +1197,7 @@ def _init_gdi_capture():
     kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
     kernel32.GlobalUnlock.restype = wintypes.BOOL
 
-    gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_ulonglong), ctypes.POINTER(_GdiplusStartupInput), ctypes.c_void_p]
+    gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_ulonglong), ctypes.c_void_p, ctypes.c_void_p]
     gdiplus.GdiplusStartup.restype = ctypes.c_int
     gdiplus.GdiplusShutdown.argtypes = [ctypes.c_ulonglong]
     gdiplus.GdiplusShutdown.restype = None
@@ -1746,17 +1883,24 @@ def _find_common_install_exe(query: str) -> Optional[Path]:
         except OSError:
             continue
 
-    # Generic check: Program Files/<Query>/<Query>.exe
-    for root in (pf64, pf86, local_app / "Programs"):
-        try:
-            if not root.exists():
+    # Generic check: Program Files/<Query>/<Query>.exe (reject path separators/traversal)
+    if not any(ch in query for ch in ("/", "\\", ":", "..")):
+        for root in (pf64, pf86, local_app / "Programs"):
+            try:
+                if not root.exists():
+                    continue
+                direct = (root / query / f"{query}.exe").resolve()
+                if direct.is_relative_to(root.resolve()) and direct.is_file():
+                    return direct
+            except OSError:
                 continue
-            direct = root / query / f"{query}.exe"
-            if direct.exists():
-                return direct
-        except OSError:
-            continue
     return None
+
+
+def _system_powershell() -> str:
+    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+    ps_exe = Path(sysroot) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(ps_exe) if ps_exe.is_file() else "powershell.exe"
 
 
 def _launch_uwp_app(query: str) -> Optional[str]:
@@ -1774,7 +1918,7 @@ def _launch_uwp_app(query: str) -> Optional[str]:
         env = dict(os.environ)
         env["VEC_APP_QUERY"] = safe_q
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+            [_system_powershell(), "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
             capture_output=True,
             text=True,
             timeout=6,
@@ -1787,6 +1931,13 @@ def _launch_uwp_app(query: str) -> Optional[str]:
     except Exception:
         pass
     return None
+
+
+_SAFE_APP_URI_SCHEMES = {
+    "http", "https", "ms-settings", "steam", "spotify", "discord",
+    "whatsapp", "mailto", "calculator", "ms-windows-store", "obsidian",
+    "vscode", "slack", "notion", "zoommtg", "msteams",
+}
 
 
 def launch_application(query: str, alias_target: Optional[str] = None) -> Tuple[bool, str]:
@@ -1818,22 +1969,28 @@ def launch_application(query: str, alias_target: Optional[str] = None) -> Tuple[
             last_err = str(exc)
             return None
 
-    # 1. Explicit protocol URI (e.g. ms-settings:, steam://)
+    # 1. Explicit protocol URI (allowlisted safe schemes only — blocks file://, ms-msdt:, search-ms:, javascript:)
     target = alias_target or raw
     if target.endswith(":") or "://" in target:
+        scheme = target.split(":", 1)[0].strip().lower()
+        if scheme not in _SAFE_APP_URI_SCHEMES:
+            return False, f"Blocked unsafe URI scheme '{scheme}:'."
         res = _try_startfile(target, raw.title())
         if res:
             return res
 
-    # 2. Direct path on disk
-    try:
-        p = Path(target)
-        if p.exists() and p.is_file():
-            res = _try_popen([str(p)], p.stem) or _try_startfile(str(p), p.stem)
-            if res:
-                return res
-    except OSError:
-        pass
+    # 2. Direct path on disk (reject UNC paths and non-.exe/.lnk scripts)
+    if not target.startswith("\\\\") and not target.startswith("//"):
+        try:
+            p = Path(target)
+            if p.exists() and p.is_file():
+                if p.suffix.lower() not in (".exe", ".lnk"):
+                    return False, f"Blocked launching non-executable file '{p.name}'."
+                res = _try_popen([str(p)], p.stem) or _try_startfile(str(p), p.stem)
+                if res:
+                    return res
+        except OSError:
+            pass
 
     # 3. Direct known install executable first (avoids UAC-prompting updater shortcuts like Roblox)
     common_exe = _find_common_install_exe(raw)
@@ -2044,10 +2201,15 @@ def close_application(query: str, alias_target: Optional[str] = None) -> Tuple[b
 
     if not matched and running:
         stem = low.removesuffix(".exe").strip()
-        if len(stem) >= 3:
+        if len(stem) >= 3 and stem not in ("exe", "host", "app", "sys", "win", "python", "pythonw"):
+            fuzzy_hits: List[str] = []
             for r_low, r_orig in running_lower.items():
-                if stem in r_low and r_orig not in matched:
-                    matched.append(r_orig)
+                r_stem = r_low.removesuffix(".exe")
+                if (r_stem == stem or r_stem.startswith(stem)) and r_orig not in fuzzy_hits:
+                    fuzzy_hits.append(r_orig)
+            # Refuse overly broad fuzzy matches (>3 distinct processes) to avoid mass-termination
+            if 1 <= len(fuzzy_hits) <= 3:
+                matched.extend(fuzzy_hits)
 
     if not matched:
         return False, f"'{raw}' does not appear to be running."
@@ -2264,25 +2426,79 @@ _BROWSER_HEADERS = {
 }
 
 
-def _is_safe_public_url(url: str) -> bool:
-    """Ensure URL is a public http/https URL (reject localhost, file://, or private IPs)."""
+def _is_global_public_ip(ip: ipaddress._BaseAddress) -> bool:
+    """Return True only if ip (and its IPv4-mapped form, if any) is globally routable."""
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        return _is_global_public_ip(mapped)
+    return bool(
+        ip.is_global
+        and not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        )
+    )
+
+
+def _is_safe_public_url(url: str, resolve_dns: bool = False) -> bool:
+    """Ensure URL is a public http/https URL (blocks localhost, private/CGNAT IPs, alternate IPv4 notations)."""
     try:
         parsed = urllib.parse.urlparse(url.strip())
         if parsed.scheme.lower() not in ("http", "https"):
             return False
-        host = (parsed.hostname or "").strip().lower()
-        if not host or host in ("localhost", "localhost.localdomain"):
+        if parsed.username or parsed.password:
+            return False
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not host or host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal", ".localhost")):
             return False
         try:
             ip = ipaddress.ip_address(host)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            if not _is_global_public_ip(ip):
                 return False
+            return True
         except ValueError:
-            if "." not in host:
+            if "." not in host or host.startswith(".") or ".." in host:
                 return False
+            # Reject alternative numeric/octal/hex IPv4 notations (e.g. 127.1, 0177.0.0.1, 0x7f.0.0.1)
+            labels = host.split(".")
+            if all(re.fullmatch(r"(?:0x[0-9a-f]+|\d+)", lbl) for lbl in labels):
+                return False
+            if resolve_dns:
+                import socket
+
+                infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme.lower() == "https" else 80), type=socket.SOCK_STREAM)
+                if not infos:
+                    return False
+                for info in infos:
+                    addr = info[4][0]
+                    if not _is_global_public_ip(ipaddress.ip_address(addr)):
+                        return False
         return True
     except Exception:
         return False
+
+
+class _SafePublicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every HTTP redirect hop BEFORE issuing the request (prevents SSRF redirect bypasses)."""
+
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved_next = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_safe_public_url(resolved_next, resolve_dns=True):
+            raise urllib.error.URLError("Blocked redirect to unsafe or non-public URL.")
+        return super().redirect_request(req, fp, code, msg, headers, resolved_next)
+
+
+_SAFE_PUBLIC_OPENER = urllib.request.build_opener(
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    _SafePublicRedirectHandler(),
+)
 
 
 def _extract_structured_ld_json(raw_html: str) -> List[str]:
@@ -2350,20 +2566,23 @@ def _html_to_clean_text(raw_html: str, max_chars: int = 3800) -> str:
 
 def _fetch_raw_html(url: str, timeout: float = 7.0) -> Optional[Tuple[str, str]]:
     """Fetch raw HTML/text and Content-Type safely for public http/https URLs."""
-    if not _is_safe_public_url(url):
+    if not _is_safe_public_url(url, resolve_dns=True):
         return None
     try:
         req = urllib.request.Request(url.strip(), headers=_BROWSER_HEADERS)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _SAFE_PUBLIC_OPENER.open(req, timeout=timeout) as resp:
             ctype = str(resp.headers.get("Content-Type", "")).lower()
             if ctype and not any(k in ctype for k in ("text/", "json", "xml", "xhtml")):
                 return None
             raw_bytes = resp.read(240_000)
             charset = "utf-8"
-            m_cs = re.search(r"charset=([a-zA-Z0-9_-]+)", ctype)
+            m_cs = re.search(r'charset=["\']?([a-zA-Z0-9._-]+)', ctype)
             if m_cs:
                 charset = m_cs.group(1)
-            return raw_bytes.decode(charset, errors="replace"), ctype
+            try:
+                return raw_bytes.decode(charset, errors="replace"), ctype
+            except LookupError:
+                return raw_bytes.decode("utf-8", errors="replace"), ctype
     except Exception:
         return None
 

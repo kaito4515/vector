@@ -35,6 +35,8 @@ SAFE_OPS = {
 
 
 def safe_eval_math(expr: str) -> float:
+    import math
+
     text = (expr or "").strip()
     if not text or len(text) > 200:
         raise ValueError("Math expression is empty or too long")
@@ -49,39 +51,111 @@ def safe_eval_math(expr: str) -> float:
             if isinstance(n.op, ast.Pow):
                 if abs(right) > 1000.0 or abs(left) > 1e9:
                     raise ValueError("Exponent or base too large")
-            return float(SAFE_OPS[type(n.op)](left, right))
+                if left < 0 and not float(right).is_integer():
+                    raise ValueError("Complex numbers are not supported")
+                if abs(left) > 1.0 and abs(right) * math.log10(abs(left)) > 300.0:
+                    raise ValueError("Result exceeds float range")
+            try:
+                res = SAFE_OPS[type(n.op)](left, right)
+            except ZeroDivisionError:
+                raise ValueError("Division by zero") from None
+            except OverflowError:
+                raise ValueError("Arithmetic overflow") from None
+            if isinstance(res, complex):
+                raise ValueError("Complex numbers are not supported")
+            val = float(res)
+            if not math.isfinite(val):
+                raise ValueError("Result is not finite")
+            return val
         if isinstance(n, ast.UnaryOp) and type(n.op) in SAFE_OPS:
-            return float(SAFE_OPS[type(n.op)](_eval(n.operand)))
+            val = float(SAFE_OPS[type(n.op)](_eval(n.operand)))
+            if not math.isfinite(val):
+                raise ValueError("Result is not finite")
+            return val
         raise ValueError("Unsupported math expression")
 
     return _eval(node)
 
 
 _BLOCKED_WRITE_EXTENSIONS = {
-    ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf",
-    ".exe", ".dll", ".scr", ".com", ".msi", ".py", ".pyw", ".lnk", ".reg", ".hta",
+    ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+    ".exe", ".dll", ".scr", ".com", ".msi", ".py", ".pyw", ".pyz", ".pyzw",
+    ".lnk", ".url", ".pif", ".cpl", ".msc", ".jar", ".inf", ".scf", ".reg",
+    ".hta", ".chm", ".html", ".htm", ".svg", ".iso", ".vhd", ".docm", ".xlsm",
+}
+_WINDOWS_RESERVED_NAMES = {
+    "con", "prn", "aux", "nul",
+    *{f"com{i}" for i in range(1, 10)},
+    *{f"lpt{i}" for i in range(1, 10)},
 }
 
 
 def _resolve_safe_user_write_path(raw_path: str, safe_mode: bool = True) -> Path:
-    """Resolve a user file creation path safely within Desktop/Documents/Downloads."""
+    """Resolve a user file creation path safely within Desktop/Documents/Downloads.
+
+    Blocks NTFS alternate data streams (`::$DATA`), trailing dots/spaces extension
+    bypasses (`test.bat.`, `test.bat `), reserved Windows device names, and symlinks.
+    """
     home = Path.home().resolve()
     allowed_roots = [
         (home / "Desktop").resolve(),
         (home / "Documents").resolve(),
         (home / "Downloads").resolve(),
     ]
-    p = Path((raw_path or "Desktop/agent_note.txt").strip())
+    cleaned_raw = (raw_path or "Desktop/agent_note.txt").strip()
+    p = Path(cleaned_raw)
     if not p.is_absolute():
         p = home / p
+
+    # Inspect raw filename before NTFS normalization (catches 'test.bat.', 'test.bat ', 'test.bat::$DATA')
+    raw_name = p.name
+    if not raw_name or raw_name in (".", ".."):
+        raise PermissionError("Invalid file name.")
+    if ":" in raw_name or any(ord(ch) < 32 for ch in raw_name):
+        raise PermissionError("Refused filename containing NTFS alternate data stream ':' or control characters.")
+    if raw_name != raw_name.rstrip(" ."):
+        raise PermissionError("Refused filename with trailing dots or spaces (Windows NTFS bypass protection).")
+    if p.stem.lower() in _WINDOWS_RESERVED_NAMES:
+        raise PermissionError(f"Refused reserved Windows device name '{p.stem}'.")
+
+    # Reject symlinks in existing parent chain
+    cur = p
+    for anc in (p, *p.parents):
+        try:
+            if anc.is_symlink():
+                raise PermissionError("Refused writing through symbolic link.")
+        except OSError:
+            pass
+
     resolved = p.resolve()
     if not any(root == resolved.parent or root in resolved.parents for root in allowed_roots):
         raise PermissionError(
             "For safety, Vector can only create files inside Desktop, Documents, or Downloads."
         )
-    if safe_mode and resolved.suffix.lower() in _BLOCKED_WRITE_EXTENSIONS:
+    # Check both resolved suffix and normalized suffix after stripping trailing dots/spaces
+    eff_suffix = Path(raw_name.rstrip(" .")).suffix.lower()
+    if safe_mode and (resolved.suffix.lower() in _BLOCKED_WRITE_EXTENSIONS or eff_suffix in _BLOCKED_WRITE_EXTENSIONS):
         raise PermissionError(
-            f"Refused to create potentially executable file type '{resolved.suffix}' in safe mode."
+            f"Refused to create potentially executable file type '{eff_suffix or resolved.suffix}' in safe mode."
+        )
+    return resolved
+
+
+def _resolve_safe_doc_read_path(raw_path: str) -> Path:
+    """Restrict non-picker doc_qa paths to safe user folders (prevents reading config.json/.ssh/etc.)."""
+    home = Path.home().resolve()
+    allowed_roots = [
+        (home / "Desktop").resolve(),
+        (home / "Documents").resolve(),
+        (home / "Downloads").resolve(),
+    ]
+    p = Path((raw_path or "").strip())
+    if not p.is_absolute():
+        p = home / p
+    resolved = p.resolve()
+    if not any(root == resolved.parent or root in resolved.parents for root in allowed_roots):
+        raise PermissionError(
+            "For safety, Vector can only read documents inside Desktop, Documents, or Downloads (or attach a file via the paperclip button)."
         )
     return resolved
 
@@ -297,7 +371,7 @@ class TaskRunner:
                 steps = [
                     ActionStep(
                         "doc_qa",
-                        {"path": attached_file, "question": command},
+                        {"path": attached_file, "question": command, "user_attached": True},
                         f"Reading {Path(attached_file).name}",
                     )
                 ]
@@ -477,12 +551,15 @@ class TaskRunner:
         win32_utils.press_key("enter")
         self.on_log(f"Sent Discord ({mode}) to {recipient}: \"{message}\"", "agent")
 
-    def _type_with_moving_cursor(self, text: str, sw: int, sh: int) -> None:
+    def _type_with_moving_cursor(
+        self, text: str, sw: int, sh: int, cancel_ev: threading.Event | None = None
+    ) -> None:
         """Type text cleanly into the active editor without moving the ghost cursor while typing."""
+        active_cancel = cancel_ev or self._cancel_event
         self.cursor.set_label("Typing...")
         lines = text.split("\n")
         for line_idx, line in enumerate(lines):
-            if self._cancel_event.is_set():
+            if active_cancel.is_set():
                 return
             if line:
                 win32_utils.type_text(line, char_delay=0.008)
@@ -651,7 +728,7 @@ class TaskRunner:
                 (int(sw * 0.82), int(sh * 0.78), "Returning home"),
             ]
             for x, y, lbl in points:
-                if self._cancel_event.is_set():
+                if active_cancel.is_set():
                     return
                 self.cursor.move_to(x, y, label=lbl)
                 self.cursor.pulse_click()
@@ -671,7 +748,10 @@ class TaskRunner:
             x = max(0, min(sw - 1, int(p.get("x", cur_x))))
             y = max(0, min(sh - 1, int(p.get("y", cur_y))))
             button = str(p.get("button", "left"))
-            clicks = int(p.get("clicks", 1))
+            try:
+                clicks = max(1, min(5, int(p.get("clicks", 1))))
+            except (TypeError, ValueError):
+                clicks = 1
             self.cursor.move_to(x, y, label=step.description or "Clicking")
             self.cursor.pulse_click()
             restore = not self.cursor.config.move_real_cursor
@@ -681,7 +761,10 @@ class TaskRunner:
 
         if act == "scroll":
             direction = str(p.get("direction", "down")).lower()
-            amount = int(p.get("amount", 3))
+            try:
+                amount = max(1, min(50, int(p.get("amount", 3))))
+            except (TypeError, ValueError):
+                amount = 3
             delta = (120 * amount) if direction == "up" else (-120 * amount)
             self.cursor.move_to(cx, cy, label=f"Scrolling {direction}")
             self.cursor.pulse_click()
@@ -692,7 +775,7 @@ class TaskRunner:
 
         if act == "type_text":
             text = str(p.get("text", ""))
-            self._type_with_moving_cursor(text, sw, sh)
+            self._type_with_moving_cursor(text, sw, sh, cancel_ev=active_cancel)
             preview = text if len(text) <= 40 else text[:37] + "..."
             self.on_log(f"Typed: {preview}", "agent")
             return
@@ -826,7 +909,7 @@ class TaskRunner:
                     else:
                         self.on_log("Opened a new Google Doc — waiting a moment before typing...", "agent")
                     for _ in range(32):
-                        if self._cancel_event.is_set():
+                        if active_cancel.is_set():
                             return
                         time.sleep(0.1)
             else:
@@ -834,6 +917,8 @@ class TaskRunner:
                 self.cursor.pulse_click()
 
             content = self.brain.generate_collaborative_text(topic, web_facts=web_facts or None)
+            if active_cancel.is_set():
+                return
             if not content:
                 clean_q = self.brain.extract_clean_topic(topic)
                 if use_llm:
@@ -848,7 +933,7 @@ class TaskRunner:
                         "warn",
                     )
                 return
-            self._type_with_moving_cursor(content, sw, sh)
+            self._type_with_moving_cursor(content, sw, sh, cancel_ev=active_cancel)
             preview = content.replace("\n", " ")
             if len(preview) > 55:
                 preview = preview[:52] + "..."
@@ -943,6 +1028,16 @@ class TaskRunner:
             raw_app = str(p.get("app", "")).strip().lower()
             alias = APP_ALIASES.get(raw_app)
             alias_target = alias[0] if alias else None
+            # Block arbitrary URI schemes, UNC paths, or raw filesystem paths unless matched from APP_ALIASES
+            if not alias_target and (
+                "://" in raw_app
+                or raw_app.endswith(":")
+                or raw_app.startswith(("\\\\", "//"))
+                or "\\" in raw_app
+                or "/" in raw_app
+            ):
+                self.on_log(f"Blocked unsafe application target '{raw_app}'.", "warn")
+                return
             friendly = alias[1] if alias else raw_app.title()
             self.cursor.move_to(int(sw * 0.38), sh - 22, label=f"Opening {friendly}", duration_ms=260)
             self.cursor.pulse_click()
@@ -1125,7 +1220,7 @@ class TaskRunner:
             self.cursor.move_to(cx, cy, label="Capturing screen")
             self.cursor.hide_now()  # Hide ghost cursor briefly so it's not in the screenshot
             time.sleep(0.12)
-            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
             out_dir = Path.home() / "Pictures" / "VectorScreenshots"
             out_file = out_dir / f"screenshot_{ts}.png"
             saved = win32_utils.take_screenshot(out_file)
@@ -1143,7 +1238,7 @@ class TaskRunner:
             duration = max(1.0, min(600.0, duration))
             fps = int(getattr(self.brain.config, "record_fps", 12) or 12)
             self.cursor.hide_now()
-            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:19]
             out_dir = Path.home() / "Videos" / "VectorRecordings"
             out_file = out_dir / f"recording_{ts}.mp4"
             self.on_log(f"Recording screen now for {duration:g}s... (click Stop to finish early)", "muted")
@@ -1248,9 +1343,9 @@ class TaskRunner:
             return
 
         if act == "list_files":
-            folder_name = str(p.get("folder", "Desktop"))
-            folder = Path.home() / folder_name
-            self.cursor.move_to(int(sw * 0.35), int(sh * 0.40), label=f"Scanning {folder_name}")
+            folder_name = str(p.get("folder", "Desktop")).strip()
+            folder = _resolve_safe_organize_folder(folder_name)
+            self.cursor.move_to(int(sw * 0.35), int(sh * 0.40), label=f"Scanning {folder.name}")
             if not folder.exists():
                 self.on_log(f"Folder not found: {folder}", "error")
                 return
@@ -1258,7 +1353,7 @@ class TaskRunner:
             names = [f"{'[D] ' if i.is_dir() else ''}{i.name}" for i in items[:15]]
             extra = f" (+{len(items) - 15} more)" if len(items) > 15 else ""
             summary = ", ".join(names) + extra if names else "(empty)"
-            self.on_log(f"{folder_name}: {summary}", "agent")
+            self.on_log(f"{folder.name}: {summary}", "agent")
             return
 
         if act == "add_note":
@@ -1370,13 +1465,16 @@ class TaskRunner:
         if act == "doc_qa":
             raw_path = str(p.get("path", "")).strip()
             question = str(p.get("question", "summarize")).strip()
-            doc_path = Path(raw_path)
-            if not doc_path.is_absolute():
-                doc_path = Path.home() / doc_path
+            if p.get("user_attached"):
+                doc_path = Path(raw_path).resolve()
+            else:
+                doc_path = _resolve_safe_doc_read_path(raw_path)
             self.cursor.move_to(int(sw * 0.52), int(sh * 0.44), label=f"Reading {doc_path.name}")
             self.cursor.pulse_click()
             doc_text = win32_utils.extract_document_text(doc_path)
             answer = self.brain.answer_document_question(doc_path.name, doc_text, question)
+            if active_cancel.is_set():
+                return
             self.on_log(answer, "agent")
             return
 
@@ -1390,20 +1488,30 @@ class TaskRunner:
             return
 
         if act == "timer":
-            secs = max(1.0, float(p.get("seconds", 10.0)))
+            import math
+
+            try:
+                raw_secs = float(p.get("seconds", 10.0))
+                if not math.isfinite(raw_secs):
+                    raw_secs = 10.0
+            except (TypeError, ValueError):
+                raw_secs = 10.0
+            secs = max(1.0, min(86400.0, raw_secs))
             label = str(p.get("label", "Timer"))
             self.cursor.set_label(f"Timer set: {secs:g}s")
             self.on_log(f"Timer '{label}' started for {secs:g}s.", "agent")
 
             def _fire() -> None:
-                time.sleep(secs)
+                if active_cancel.wait(timeout=secs):
+                    return
                 self.cursor.show(f"Done: {label}")
                 self.cursor.move_to(sw - 140, sh - 90, label=f"Timer: {label}!", wait=False)
                 self.cursor.pulse_click("#F59E0B")
                 self.on_notify("Timer Finished", label)
                 self.on_log(f"Timer finished: {label}!", "agent")
                 time.sleep(2.5)
-                self.cursor.mark_idle()
+                if not self.is_busy:
+                    self.cursor.mark_idle()
 
             threading.Thread(target=_fire, daemon=True).start()
             return

@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.9 | Updated: 2026-12-07
+                   Current Version: v0.15.10 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -633,3 +633,60 @@ v0.15.9 (2026-12-07) — Unscrollable Browser Start Page (No White Overscroll)
   Chromium overscroll background.
 - Added CSS assertions in `test_ambient_glow_setting_and_browser_html_sync`
   (49/49 unit tests passing).
+
+
+v0.15.10 (2026-12-07) — Comprehensive Security Audit & Bug Fix Release
+--------------------------------------------------------------------------------
+- Security Hardening:
+  * web_scraper.py & win32_utils.py: Pre-hop SSRF redirect validation
+    (_SafePublicRedirectHandler blocking private/CGNAT 100.64.0.0/10/alt IPv4/
+    ftp:// redirects and validating HTTPError URLs), DNS-resolved IP checks,
+    ephemeral --incognito headless browser profile, 2 MB gzip/deflate cap,
+    JSON-LD recursion depth cap, unknown charset fallback, and trusted-first
+    browser discovery (blocking CWD binary planting).
+  * llm_client.py: Case-insensitive API key stripping on cross-origin redirects
+    and HTTPS-downgrade rejection (_NoCredentialLeakRedirectHandler), full URL
+    query/userinfo & URL-encoded key redaction with `from None`, HTTP/HTTPS
+    scheme + hostname-based provider matching, capped response reads, and
+    null-content / non-dict JSON response guards.
+  * task_runner.py & agent_brain.py: Strict LLM action allowlist
+    (_ALLOWED_LLM_ACTIONS) blocking update_vector/exit_app/run_plugin_*/
+    dangerous hotkeys/shell executables; NTFS extension-bypass protection in
+    create_file (trailing dots/spaces, ::$DATA ADS, reserved names, symlinks,
+    expanded blocklist); path confinement on doc_qa and list_files; URI/UNC
+    guards on open_app; safe_eval_math overflow/complex/div-by-zero handling.
+  * updater.py: Full path normalization + case-insensitive .git/plugins/
+    PROTECTED_FILES checks, actual-byte ZIP-bomb counting (ignoring spoofed
+    info.file_size), 25 MB download cap, pinned commit SHA ZIP downloads, empty
+    commit message fix, and trusted-first git.exe discovery.
+  * browser_app.py: Strict #RRGGBB sanitization + json.dumps() in Start Page
+    HTML/JS theme injection scoped strictly to START_PAGE_PATH.as_uri(),
+    system-first numeric version sorting in find_webview2_dll (preventing
+    LOCALAPPDATA DLL planting), COM cleanup on close(), _pump() failure stop,
+    and focus_get() KeyError guard in URL polling.
+  * plugin_manager.py & desktop_shortcut.py: Symlink/non-file filtering and
+    atomic RLock reload in PluginManager, read-only _SafePluginConfig hiding
+    llm_api_key, AST metadata parsing, and explicit System32 paths for
+    powershell.exe / wscript.exe in desktop_shortcut.py.
+  * main.py & win32_utils.py: Respect Windows clipboard privacy markers
+    (ExcludeClipboardContentFromMonitorProcessing / CanIncludeInClipboardHistory)
+    so password managers are not saved into clipboard history.
+- Stability & Bug Fixes:
+  * Declared all 64-bit Win32 ctypes prototypes at import time in win32_utils.py;
+    fixed non-BMP Unicode clipboard/typing truncation, GlobalHotkeyListener
+    GetMessageW > 0 loop, close_application('.exe') mass-kill bug, and
+    extract_document_text 20 MB / 2 MB PDF zlib caps.
+  * Fixed _GdiplusStartupInput wintypes.BOOL ABI mismatch and COM cleanup in
+    mp4_encoder.py; fixed NaN float crashes, try/finally ReleaseBuffer, and
+    silence drift in audio_capture.py.
+  * Added atomic temp+fsync+os.replace JSON persistence with locks and corrupt
+    backup in config.py & local_store.py; clamped parse_due_time against
+    OverflowError.
+  * Fixed main.py shutdown timer cleanup, prevented RGB mode from restarting
+    the hotkey thread 11x/sec or destroying Reminders/Clipboard views, fixed
+    RoundedBubble copy-reset timer crash, close_menu _menu_animating race,
+    concurrent update lock, _lerp_hex ValueError, cursor_overlay/toast_notifier
+    shutdown cleanup + array('h') WAV scaling, speedtest cancellation, and
+    Windows precision touchpad scrolling.
+- Added 6 comprehensive regression test suites in test_security.py (55/55 unit
+  tests passing).

@@ -106,10 +106,23 @@ def _lerp_hex(c1: str, c2: str, t: float) -> str:
     s2 = c2.lstrip("#")
     if len(s1) != 6 or len(s2) != 6:
         return c2 if t >= 0.5 else c1
-    r = int(round(int(s1[0:2], 16) + (int(s2[0:2], 16) - int(s1[0:2], 16)) * t))
-    g = int(round(int(s1[2:4], 16) + (int(s2[2:4], 16) - int(s1[2:4], 16)) * t))
-    b = int(round(int(s1[4:6], 16) + (int(s2[4:6], 16) - int(s1[4:6], 16)) * t))
-    return f"#{r:02x}{g:02x}{b:02x}"
+    try:
+        r = int(round(int(s1[0:2], 16) + (int(s2[0:2], 16) - int(s1[0:2], 16)) * t))
+        g = int(round(int(s1[2:4], 16) + (int(s2[2:4], 16) - int(s1[2:4], 16)) * t))
+        b = int(round(int(s1[4:6], 16) + (int(s2[4:6], 16) - int(s1[4:6], 16)) * t))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except ValueError:
+        return c2 if t >= 0.5 else c1
+
+
+def _wheel_scroll_units(delta: int) -> int:
+    """Convert MouseWheel delta into scroll units (handles Windows precision touchpads with |delta| < 120)."""
+    if delta == 0:
+        return 0
+    steps = int(-1 * (delta / 120))
+    if steps == 0:
+        steps = -1 if delta > 0 else 1
+    return steps
 
 
 def _draw_rounded_rect(
@@ -880,6 +893,15 @@ class RoundedBubble(tk.Canvas):
         if on_copy is not None:
             self.bind("<Button-3>", lambda _e: self._do_copy())
             self.bind("<Double-Button-1>", lambda _e: self._do_copy())
+        self.bind("<Destroy>", self._on_destroy)
+
+    def _on_destroy(self, _e: Optional[tk.Event] = None) -> None:
+        if self._copy_reset_id is not None:
+            try:
+                self.after_cancel(self._copy_reset_id)
+            except Exception:
+                pass
+            self._copy_reset_id = None
 
     def _do_copy(self) -> None:
         if self._on_copy:
@@ -897,7 +919,9 @@ class RoundedBubble(tk.Canvas):
 
     def _reset_copy_icon(self) -> None:
         self._copy_reset_id = None
-        if self._copy_btn is not None:
+        if not self.winfo_exists():
+            return
+        if self._copy_btn is not None and self._copy_btn.winfo_exists():
             self._copy_btn.set_icon("copy")
             self._copy_btn.set_text_label("Copy")
             self._copy_btn.set_colors(self._copy_btn._fill, BG_CARD_HOVER, TEXT_MUTED, TEXT_MAIN)
@@ -1695,7 +1719,7 @@ class TaskbarWidget:
         first, last = self._chat_canvas.yview()
         if first <= 0.0 and last >= 1.0:
             return
-        self._chat_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self._chat_canvas.yview_scroll(_wheel_scroll_units(event.delta), "units")
 
     # ------------------------------------------------------------------
     # Scrollable Polished Settings View (with pinned Save bar at bottom)
@@ -2711,7 +2735,7 @@ class TaskbarWidget:
             self._bind_settings_scroll(child)
 
     def _on_settings_mousewheel(self, event: tk.Event) -> None:
-        self._settings_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self._settings_canvas.yview_scroll(_wheel_scroll_units(event.delta), "units")
 
     # ------------------------------------------------------------------
     # Dedicated Scrollable Reminders Manager View (List, Add, Edit, Remove)
@@ -2810,7 +2834,7 @@ class TaskbarWidget:
         self.refresh_reminders()
 
     def _on_rem_mousewheel(self, event: tk.Event) -> None:
-        self._rem_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self._rem_canvas.yview_scroll(_wheel_scroll_units(event.delta), "units")
 
     def _add_reminder_from_ui(self) -> None:
         msg = self._new_rem_msg.get().strip()
@@ -3025,7 +3049,7 @@ class TaskbarWidget:
         self.refresh_clipboard()
 
     def _on_clip_mousewheel(self, event: tk.Event) -> None:
-        self._clip_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self._clip_canvas.yview_scroll(_wheel_scroll_units(event.delta), "units")
 
     def _clear_clipboard_history(self) -> None:
         self.store.clear_clips()
@@ -3278,16 +3302,19 @@ class TaskbarWidget:
             return
 
         def _tick() -> None:
-            if not getattr(self.config, "rgb_mode", False):
+            if self._app_closing or not getattr(self.config, "rgb_mode", False):
                 self._rgb_timer = None
                 return
             self._rgb_hue = (self._rgb_hue + 0.012) % 1.0
             rr, gg, bb = colorsys.hsv_to_rgb(self._rgb_hue, 0.85, 0.98)
             hx = f"#{int(rr * 255):02X}{int(gg * 255):02X}{int(bb * 255):02X}"
             self.config.apply_custom_color(hx)
-            self._apply_theme_to_ui()
+            self._apply_theme_to_ui(from_rgb=True)
             self.on_config_changed()
-            self._rgb_timer = self.root.after(90, _tick)
+            try:
+                self._rgb_timer = self.root.after(90, _tick)
+            except Exception:
+                self._rgb_timer = None
 
         self._rgb_timer = self.root.after(90, _tick)
 
@@ -3340,7 +3367,7 @@ class TaskbarWidget:
         self._apply_theme_to_ui()
         self.on_config_changed()
 
-    def _apply_theme_to_ui(self) -> None:
+    def _apply_theme_to_ui(self, from_rgb: bool = False) -> None:
         accent = self._accent
         accent_mid = self._accent_mid
         accent_light = self._accent_light
@@ -3481,10 +3508,13 @@ class TaskbarWidget:
         # Update active tab button highlight in header
         self._update_nav_tabs()
 
-        if self._active_view == "reminders":
-            self._refresh_reminders_ui()
-        elif self._active_view == "clipboard":
-            self._refresh_clipboard_ui()
+        # Avoid destroying/rebuilding Reminders or Clipboard widget trees 11x/sec during RGB ticks
+        # (and never wipe an active inline Reminder edit form!)
+        if not from_rgb:
+            if self._active_view == "reminders" and self._editing_rem_id is None:
+                self._refresh_reminders_ui()
+            elif self._active_view == "clipboard":
+                self._refresh_clipboard_ui()
 
     def _update_nav_tabs(self) -> None:
         tabs = {
@@ -4320,13 +4350,16 @@ class TaskbarWidget:
 
     def _run_one_click_update(self) -> None:
         """Check GitHub and install the latest Vector update in a background thread."""
+        if getattr(self, "_updating", False):
+            return
+        self._updating = True
         import threading
         import time
         import updater
 
         def _set_status(msg: str) -> None:
             def _ui() -> None:
-                if hasattr(self, "_update_status_lbl"):
+                if not self._app_closing and hasattr(self, "_update_status_lbl"):
                     try:
                         self._update_status_lbl.configure(text=msg)
                     except Exception:
@@ -4339,20 +4372,23 @@ class TaskbarWidget:
         _set_status("Checking GitHub for updates...")
 
         def _worker() -> None:
-            res = updater.apply_update(on_progress=_set_status)
-            if not res.get("ok"):
-                _set_status(f"Update failed: {res.get('error', 'Unknown error')}")
-                return
-            if not res.get("updated"):
-                _set_status(str(res.get("message") or "Vector is already up to date!"))
-                return
-            _set_status(f"{res.get('message')} Restarting Vector...")
-            if updater.relaunch_vector():
-                time.sleep(0.35)
-                try:
-                    self.root.after(0, self.on_quit)
-                except Exception:
-                    pass
+            try:
+                res = updater.apply_update(on_progress=_set_status)
+                if not res.get("ok"):
+                    _set_status(f"Update failed: {res.get('error', 'Unknown error')}")
+                    return
+                if not res.get("updated"):
+                    _set_status(str(res.get("message") or "Vector is already up to date!"))
+                    return
+                _set_status(f"{res.get('message')} Restarting Vector...")
+                if updater.relaunch_vector():
+                    time.sleep(0.35)
+                    try:
+                        self.root.after(0, self.on_quit)
+                    except Exception:
+                        pass
+            finally:
+                self._updating = False
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -5085,10 +5121,10 @@ class TaskbarWidget:
             return
         self._menu_open = False
         self._menu_closing = True
-        self._menu_animating = True
         self._cancel_menu_anim()
         self._cancel_resize_anim(restore_title=True)
         self._stop_browser_hover_watch()
+        self._menu_animating = True
         self._hide_ambient_glow()
         self._refresh_dock_visuals()
 

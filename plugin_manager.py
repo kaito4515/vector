@@ -46,6 +46,21 @@ class LoadedPlugin:
     commands: List[str] = field(default_factory=list)
 
 
+class _SafePluginConfig:
+    """Read-only sanitized proxy over AgentConfig that hides secret API keys from plugins."""
+
+    def __init__(self, real_config: Any) -> None:
+        object.__setattr__(self, "_real", real_config)
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "llm_api_key":
+            return ""
+        return getattr(object.__getattribute__(self, "_real"), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("PluginAPI.config is read-only.")
+
+
 class PluginAPI:
     """Safe helper API passed to plugin handlers at runtime."""
 
@@ -56,7 +71,8 @@ class PluginAPI:
         on_notify: Callable[[str, str], None],
         on_open_browser: Optional[Callable[[str], None]] = None,
     ) -> None:
-        self.config = config
+        self._raw_config = config
+        self.config = _SafePluginConfig(config)
         self._on_log = on_log
         self._on_notify = on_notify
         self._on_open_browser = on_open_browser
@@ -85,7 +101,7 @@ class PluginAPI:
         from llm_client import call_llm_chat
 
         return call_llm_chat(
-            self.config,
+            self._raw_config,
             [
                 {"role": "system", "content": system},
                 {"role": "user", "content": str(prompt)},
@@ -144,8 +160,11 @@ class PluginManager:
     """Discovers, loads, enables/disables, and executes custom Python plugins in `plugins/`."""
 
     def __init__(self, config: Any, plugins_dir: Path = PLUGINS_DIR) -> None:
+        import threading
+
         self.config = config
         self.plugins_dir = Path(plugins_dir)
+        self._lock = threading.RLock()
         self.plugins: Dict[str, LoadedPlugin] = {}
         self.commands: Dict[str, PluginCommand] = {}
         self.keywords: List[PluginKeywordRule] = []
@@ -178,11 +197,13 @@ class PluginManager:
         self.reload()
 
     def reload(self) -> Tuple[int, int]:
-        """Scan `plugins/` and reload all enabled `.py` plugins. Returns (loaded_count, error_count)."""
+        """Scan `plugins/` and reload all enabled `.py` plugins atomically. Returns (loaded_count, error_count)."""
         self.ensure_dir()
-        self.plugins.clear()
-        self.commands.clear()
-        self.keywords.clear()
+        base_dir = self.plugins_dir.resolve()
+        new_plugins: Dict[str, LoadedPlugin] = {}
+        new_commands: Dict[str, PluginCommand] = {}
+        new_keywords: List[PluginKeywordRule] = []
+        active_mod_names: set[str] = set()
 
         disabled = self._disabled_set()
         loaded_count = 0
@@ -191,12 +212,21 @@ class PluginManager:
         for py_file in sorted(self.plugins_dir.glob("*.py"), key=lambda p: p.name.lower()):
             if py_file.name.startswith("_"):
                 continue
+            # Reject directories, symlinks, and anything resolving outside plugins_dir
+            try:
+                if py_file.is_symlink() or not py_file.is_file():
+                    continue
+                if not py_file.resolve().is_relative_to(base_dir):
+                    continue
+            except OSError:
+                continue
+
             pid = py_file.stem.lower()
             enabled = pid not in disabled
 
             if not enabled:
                 meta = self._peek_metadata(py_file, pid)
-                self.plugins[pid] = LoadedPlugin(
+                new_plugins[pid] = LoadedPlugin(
                     plugin_id=pid,
                     path=py_file,
                     name=meta["name"],
@@ -207,10 +237,9 @@ class PluginManager:
                 )
                 continue
 
+            mod_name = f"vector_plugin_{pid}"
             try:
-                mod_name = f"vector_plugin_{pid}"
-                if mod_name in sys.modules:
-                    del sys.modules[mod_name]
+                sys.modules.pop(mod_name, None)
                 spec = importlib.util.spec_from_file_location(mod_name, str(py_file))
                 if spec is None or spec.loader is None:
                     raise RuntimeError("Could not load plugin module spec.")
@@ -233,11 +262,13 @@ class PluginManager:
 
                 cmd_names: List[str] = []
                 for c in ctx.commands:
-                    self.commands[c.command] = c
-                    cmd_names.append(c.command)
-                self.keywords.extend(ctx.keywords)
+                    if c.command not in new_commands:
+                        new_commands[c.command] = c
+                        cmd_names.append(c.command)
+                new_keywords.extend(ctx.keywords)
+                active_mod_names.add(mod_name)
 
-                self.plugins[pid] = LoadedPlugin(
+                new_plugins[pid] = LoadedPlugin(
                     plugin_id=pid,
                     path=py_file,
                     name=name,
@@ -249,8 +280,9 @@ class PluginManager:
                 )
                 loaded_count += 1
             except Exception as exc:
+                sys.modules.pop(mod_name, None)
                 error_count += 1
-                self.plugins[pid] = LoadedPlugin(
+                new_plugins[pid] = LoadedPlugin(
                     plugin_id=pid,
                     path=py_file,
                     name=py_file.stem.replace("_", " ").title(),
@@ -258,11 +290,21 @@ class PluginManager:
                     error=str(exc),
                 )
 
+        # Prune stale plugin modules from sys.modules and swap registries atomically
+        for k in [m for m in list(sys.modules.keys()) if m.startswith("vector_plugin_") and m not in active_mod_names]:
+            sys.modules.pop(k, None)
+        with self._lock:
+            self.plugins = new_plugins
+            self.commands = new_commands
+            self.keywords = new_keywords
+
         return loaded_count, error_count
 
     @staticmethod
     def _peek_metadata(py_file: Path, pid: str) -> Dict[str, str]:
-        """Read basic PLUGIN_INFO text without executing a disabled plugin."""
+        """Read basic PLUGIN_INFO safely via AST without executing a disabled plugin."""
+        import ast
+
         fallback = {
             "name": pid.replace("_", " ").title(),
             "version": "1.0.0",
@@ -270,11 +312,18 @@ class PluginManager:
             "description": "Disabled plugin",
         }
         try:
-            src = py_file.read_text(encoding="utf-8", errors="ignore")[:1500]
-            for key in ("name", "version", "author", "description"):
-                m = re.search(rf'"{key}"\s*:\s*"([^"]+)"', src)
-                if m:
-                    fallback[key] = m.group(1)
+            src = py_file.read_text(encoding="utf-8", errors="ignore")[:16384]
+            tree = ast.parse(src)
+            for node in tree.body:
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id == "PLUGIN_INFO":
+                            info = ast.literal_eval(node.value)
+                            if isinstance(info, dict):
+                                for key in ("name", "version", "author", "description"):
+                                    if info.get(key):
+                                        fallback[key] = str(info[key])
+                            return fallback
         except Exception:
             pass
         return fallback

@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.15.9`)
+# Vector — Local Desktop AI Agent (`v0.15.10`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -260,16 +260,16 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.15.10` — Deep Security Hardening & Cross-Module Bug Fixes
+* **Security**: Hardened SSRF & redirect protection across `web_scraper.py` and `win32_utils.py` (pre-hop 30x validation blocking loopback/CGNAT `100.64.0.0/10`/alternate IPv4/`ftp://`, DNS check, ephemeral `--incognito` headless profile, 2 MB gzip/deflate decompression cap); stripped API keys on cross-origin LLM redirects and unredacted URL query strings/`__cause__` in `llm_client.py`; blocked Windows NTFS `create_file` extension bypasses (`.`, trailing spaces, `::$DATA` ADS, reserved names); enforced strict LLM action allowlist + shell/hotkey guards; confined `doc_qa` and `list_files` to safe folders; blocked `.git/` dotdot/case-insensitive traversal and spoofed `file_size` ZIP bombs in `updater.py`; sanitized Browser Start Page CSS/JS injection and fixed `find_webview2_dll` / `find_headless_browser` / `find_chromium_binary` / `desktop_shortcut` DLL/CWD binary planting; isolated `llm_api_key` from `PluginAPI.config`; and added Windows password-manager clipboard exclusion markers.
+* **Fixed**: Declared all 64-bit Win32 `ctypes` prototypes at import time (`win32_utils.py`); fixed `_GdiplusStartupInput` `BOOL` ABI mismatch (`mp4_encoder.py`); fixed `NaN` audio crashes & WASAPI buffer unlock (`audio_capture.py`); fixed `close_application("exe")` mass-kill bug and non-BMP Unicode clipboard/typing truncation; made `config.json` and `LocalStore` writes atomic with locks and corrupt-file backups; fixed stale cancellation events, `plan_python_only` UI-thread LLM freeze, RGB mode rebuilding Reminders/Clipboard & restarting hotkey threads 11x/sec, `RoundedBubble` copy timer crash, `close_menu` `_menu_animating` race, WAV scaling OOM, and Windows precision touchpad scrolling (`55/55` unit tests passing).
+
 ### `v0.15.9` — Unscrollable Browser Start Page (No White Overscroll Flash)
 * **Fixed**: Locked the Vector Browser Start Page viewport (`height: 100%`, `overflow: hidden`, `overscroll-behavior: none`) and painted `html, body` with `var(--bg)` so scrolling up or down on the start page never scrolls or reveals a white Chromium background.
 
 ### `v0.15.8` — Ambient Glow Hide Fix & Stronger Browser-Matched Intensity
 * **Fixed**: Fixed a race in `close_menu()` where `_cancel_resize_anim()` re-triggered `_hide_body_veil()` before `_menu_open` was cleared, leaving the ambient glow overlay visible after the popup hid. Added unconditional Win32 `ShowWindow(SW_HIDE)` + `<Unmap>` binding on `self.menu` so the glow always hides with the popup.
 * **Improved**: Boosted the non-Browser ambient radial glow intensity (`max_alpha` `0.26` dark / `0.22` light, `radius=0.72`, `^0.85` falloff) to match the visual richness of the Vector Browser start page.
-
-### `v0.15.7` — Ambient Tab Gradient Glow & Settings Preference
-* **Added**: Brought the top-center radial accent glow gradient from the Vector Browser start page to **all other tabs** (Chat, Clipboard, Reminders, and Settings) using a hardware-composited per-pixel-alpha Win32 `UpdateLayeredWindow` overlay (`render_radial_glow_window` in `win32_utils.py`) that stays 100% click-through, syncs live with your color preset / custom hex / RGB Rainbow Mode / Light & Dark mode, and cleanly hides during transitions and on external Browser webpages.
-* **Added**: New **Ambient gradient glow** toggle switch in **Settings → Appearance** (enabled by default; persisted in `config.json`) that controls the radial glow across both the Browser start page and all other tabs in real time.
 
 ---
 
