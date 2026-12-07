@@ -1387,6 +1387,7 @@ class TaskbarWidget:
         self._ambient_glow_hwnd = int(self._ambient_glow_win.winfo_id())
         self._ambient_glow_visible = False
         self._ambient_glow_state: Optional[Tuple[int, int, int, int, Tuple[int, int, int], float]] = None
+        self.menu.bind("<Unmap>", lambda _e: self._hide_ambient_glow(), add="+")
 
         # Load persisted conversation history or show a clean non-bubble welcome banner
         self._welcome_frame: Optional[tk.Frame] = None
@@ -3560,11 +3561,13 @@ class TaskbarWidget:
         if not hasattr(self, "_ambient_glow_win"):
             return
         try:
-            if self._ambient_glow_visible:
-                self._ambient_glow_win.withdraw()
-                self._ambient_glow_visible = False
+            self._ambient_glow_win.withdraw()
+            root_hwnd = win32_utils.get_root_hwnd(self._ambient_glow_hwnd)
+            if root_hwnd:
+                win32_utils.user32.ShowWindow(root_hwnd, 0)  # SW_HIDE
         except Exception:
-            self._ambient_glow_visible = False
+            pass
+        self._ambient_glow_visible = False
 
     def _sync_ambient_glow(self, force: bool = False) -> None:
         """Render or hide the per-pixel-alpha radial accent glow overlay on non-Browser tabs."""
@@ -3593,7 +3596,7 @@ class TaskbarWidget:
                 rgb = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
             else:
                 rgb = (56, 189, 248)
-            max_alpha = 0.14 if (getattr(self.config, "ui_mode", "dark") == "light") else 0.16
+            max_alpha = 0.22 if (getattr(self.config, "ui_mode", "dark") == "light") else 0.26
             state = (bx, by, bw, bh, rgb, max_alpha)
             if not force and self._ambient_glow_visible and self._ambient_glow_state == state:
                 win32_utils.keep_window_topmost(self._ambient_glow_hwnd)
@@ -3609,6 +3612,7 @@ class TaskbarWidget:
                 bh,
                 rgb,
                 max_alpha=max_alpha,
+                radius=0.72,
             )
             win32_utils.keep_window_topmost(self._ambient_glow_hwnd)
             self._ambient_glow_state = state
@@ -3988,6 +3992,7 @@ class TaskbarWidget:
                 self._start_browser_hover_watch()
             elif self._active_view == "chat":
                 self._scroll_chat_to_bottom()
+            self._sync_ambient_glow(force=True)
             return
 
         needs_resize = start_w != target_w
@@ -5076,13 +5081,15 @@ class TaskbarWidget:
             self._browser_view.set_visible(False)
         self._pinned = False
         if not self._menu_open or self._menu_closing:
+            self._hide_ambient_glow()
             return
-        self._cancel_menu_anim()
-        self._cancel_resize_anim(restore_title=True)
-        self._stop_browser_hover_watch()
         self._menu_open = False
         self._menu_closing = True
         self._menu_animating = True
+        self._cancel_menu_anim()
+        self._cancel_resize_anim(restore_title=True)
+        self._stop_browser_hover_watch()
+        self._hide_ambient_glow()
         self._refresh_dock_visuals()
 
         cur_w = self._current_menu_w

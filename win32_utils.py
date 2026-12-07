@@ -429,8 +429,8 @@ def render_radial_glow_window(
                 if t >= 1.0:
                     idx += 4
                     continue
-                # Smooth linear-quadratic falloff matching CSS radial-gradient
-                a = ma * (1.0 - t)
+                # Fuller radial falloff matching CSS radial-gradient luminance
+                a = ma * ((1.0 - t) ** 0.85)
                 ab = int(a * 255.0 + 0.5)
                 if ab > 0:
                     buf[idx] = (b * ab) // 255

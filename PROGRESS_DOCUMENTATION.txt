@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.7 | Updated: 2026-12-07
+                   Current Version: v0.15.8 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -607,4 +607,19 @@ v0.15.7 (2026-12-07) — Ambient Tab Gradient Glow & Settings Preference
   `_inject_start_page_theme_live`) so toggling it off also flattens the Browser
   start page background live.
 - Added `test_ambient_glow_setting_and_browser_html_sync` in `test_animations.py`
+  (49/49 unit tests passing).
+
+
+v0.15.8 (2026-12-07) — Ambient Glow Hide Fix & Stronger Browser-Matched Intensity
+--------------------------------------------------------------------------------
+- Fixed `close_menu()` ordering in `taskbar_widget.py` so `_menu_open = False`
+  and `_menu_closing = True` are set before `_cancel_resize_anim()` /
+  `_hide_body_veil()`, preventing the ambient glow overlay from being re-shown
+  when the popup closes. Added unconditional Win32 `ShowWindow(SW_HIDE)` in
+  `_hide_ambient_glow()` and bound `<Unmap>` on `self.menu` to always hide it.
+- Boosted ambient radial glow intensity (`max_alpha` 0.26 dark / 0.22 light,
+  `radius=0.72`, `(1.0 - t) ** 0.85` falloff in `win32_utils.py`) to match the
+  visual strength of the Vector Browser start page.
+- Expanded `test_ambient_glow_setting_and_browser_html_sync` in
+  `test_animations.py` to assert the glow hides when `close_menu()` runs
   (49/49 unit tests passing).

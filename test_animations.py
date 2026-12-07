@@ -335,6 +335,14 @@ class AnimationTests(unittest.TestCase):
         self.widget._switch_view("browser")
         self.assertFalse(self.widget._ambient_glow_visible)
 
+        # Back to Chat restores it, and closing the popup hides it cleanly
+        self.widget._switch_view("chat")
+        self.assertTrue(self.widget._ambient_glow_visible)
+        self.widget.close_menu(force=True)
+        self.assertFalse(self.widget._ambient_glow_visible)
+        self.assertTrue(self._wait_until(lambda: not self.widget._menu_closing, 1000))
+        self.assertFalse(self.widget._ambient_glow_visible)
+
     def test_smooth_close_disappear_animation_invokes_callback(self) -> None:
         self._pump_ms(320)
         self.widget.open_menu(pin=True)
