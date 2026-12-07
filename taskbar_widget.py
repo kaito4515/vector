@@ -1377,6 +1377,17 @@ class TaskbarWidget:
         win32_utils.apply_win11_rounded_corners(self._body_veil_hwnd)
         self._body_veil_visible = False
 
+        # Hardware-composited per-pixel-alpha radial accent glow overlay over self._body
+        # (matches the Vector Browser start page gradient across Chat, Clipboard, Reminders & Settings).
+        self._ambient_glow_win = tk.Toplevel(self.root)
+        self._ambient_glow_win.overrideredirect(True)
+        self._ambient_glow_win.attributes("-topmost", True)
+        self._ambient_glow_win.withdraw()
+        self._ambient_glow_win.update_idletasks()
+        self._ambient_glow_hwnd = int(self._ambient_glow_win.winfo_id())
+        self._ambient_glow_visible = False
+        self._ambient_glow_state: Optional[Tuple[int, int, int, int, Tuple[int, int, int], float]] = None
+
         # Load persisted conversation history or show a clean non-bubble welcome banner
         self._welcome_frame: Optional[tk.Frame] = None
         saved_msgs = self.store.list_chat()
@@ -2084,6 +2095,21 @@ class TaskbarWidget:
         rgb_sw.pack(side="right")
         self._toggles.append(rgb_sw)
         for w in (rgb_lbl, rgb_sw):
+            self._bind_settings_scroll(w)
+
+        glow_card = tk.Frame(inner, bg=BG_CARD, padx=12, pady=8)
+        glow_card.pack(fill="x", pady=(0, 14))
+        self._bind_settings_scroll(glow_card)
+        self._var_ambient_glow = tk.BooleanVar(value=bool(getattr(self.config, "ambient_glow", True)))
+        glow_row = tk.Frame(glow_card, bg=BG_CARD)
+        glow_row.pack(fill="x")
+        self._bind_settings_scroll(glow_row)
+        glow_lbl = tk.Label(glow_row, text="Ambient gradient glow", fg=TEXT_MAIN, bg=BG_CARD, font=("Segoe UI", 8, "bold"), anchor="w")
+        glow_lbl.pack(side="left", fill="x", expand=True)
+        glow_sw = ToggleSwitch(glow_row, self._var_ambient_glow, accent=self._accent, bg=BG_CARD, command=self._on_ambient_glow_toggle)
+        glow_sw.pack(side="right")
+        self._toggles.append(glow_sw)
+        for w in (glow_lbl, glow_sw):
             self._bind_settings_scroll(w)
 
         # --- Section 2: Cursor Behavior (Custom Toggle Switches!) ---
@@ -3426,7 +3452,9 @@ class TaskbarWidget:
                 accent=accent,
                 accent_light=accent_light,
                 btn_fg=btn_fg,
+                ambient_glow=bool(getattr(self.config, "ambient_glow", True)),
             )
+        self._sync_ambient_glow(force=True)
 
         # Compact header status pill in text mode so all text tabs fit cleanly
         if txt_mode:
@@ -3492,6 +3520,7 @@ class TaskbarWidget:
         """Position and set opacity on the solid BG_PANEL DWM fade veil over self._body."""
         if not hasattr(self, "_body_veil") or self._app_closing:
             return
+        self._hide_ambient_glow()
         try:
             mx, my = self._compute_menu_pos(width, height)
             bx = mx + 2
@@ -3519,6 +3548,72 @@ class TaskbarWidget:
                 self._body_veil_visible = False
         except Exception:
             self._body_veil_visible = False
+        if not self._app_closing and not self._menu_closing:
+            self._sync_ambient_glow(force=True)
+
+    def _on_ambient_glow_toggle(self) -> None:
+        if hasattr(self, "_var_ambient_glow"):
+            self.config.ambient_glow = bool(self._var_ambient_glow.get())
+            self._apply_theme_to_ui()
+
+    def _hide_ambient_glow(self) -> None:
+        if not hasattr(self, "_ambient_glow_win"):
+            return
+        try:
+            if self._ambient_glow_visible:
+                self._ambient_glow_win.withdraw()
+                self._ambient_glow_visible = False
+        except Exception:
+            self._ambient_glow_visible = False
+
+    def _sync_ambient_glow(self, force: bool = False) -> None:
+        """Render or hide the per-pixel-alpha radial accent glow overlay on non-Browser tabs."""
+        if not hasattr(self, "_ambient_glow_win"):
+            return
+        if (
+            self._app_closing
+            or self._menu_closing
+            or not self._menu_open
+            or self._body_veil_visible
+            or self._active_view == "browser"
+            or not getattr(self.config, "ambient_glow", True)
+        ):
+            self._hide_ambient_glow()
+            return
+        try:
+            w = int(self._current_menu_w)
+            h = int(self._current_menu_h)
+            mx, my = self._compute_menu_pos(w, h)
+            bx = mx + 2
+            by = my + 49
+            bw = max(10, w - 4)
+            bh = max(10, h - 51)
+            hx = (self._accent or "#38BDF8").strip().lstrip("#")
+            if len(hx) == 6:
+                rgb = (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16))
+            else:
+                rgb = (56, 189, 248)
+            max_alpha = 0.14 if (getattr(self.config, "ui_mode", "dark") == "light") else 0.16
+            state = (bx, by, bw, bh, rgb, max_alpha)
+            if not force and self._ambient_glow_visible and self._ambient_glow_state == state:
+                win32_utils.keep_window_topmost(self._ambient_glow_hwnd)
+                return
+            if not self._ambient_glow_visible:
+                self._ambient_glow_win.deiconify()
+                self._ambient_glow_visible = True
+            win32_utils.render_radial_glow_window(
+                self._ambient_glow_hwnd,
+                bx,
+                by,
+                bw,
+                bh,
+                rgb,
+                max_alpha=max_alpha,
+            )
+            win32_utils.keep_window_topmost(self._ambient_glow_hwnd)
+            self._ambient_glow_state = state
+        except Exception:
+            pass
 
     def _fade_header_elements(self, progress: float) -> None:
         """Smoothly fade header title, status pill (bg+dot+text), and all 7 nav icons from BG_HEADER."""
@@ -4390,6 +4485,8 @@ class TaskbarWidget:
         self.config.move_real_cursor = bool(self._var_real_cursor.get())
         self.config.track_clipboard = bool(self._var_track_clip.get())
         self.config.use_text_labels = bool(self._var_text_labels.get())
+        if hasattr(self, "_var_ambient_glow"):
+            self.config.ambient_glow = bool(self._var_ambient_glow.get())
         self.config.notif_volume = self._vol_slider.get_volume()
         self.config.replay_buffer_enabled = bool(self._var_replay_buffer.get())
         if hasattr(self, "_var_start_with_windows"):
@@ -4552,6 +4649,7 @@ class TaskbarWidget:
 
         self._hide_slash_popup()
         self._hide_body_veil()
+        self._hide_ambient_glow()
         if hasattr(self, "_browser_view"):
             self._browser_view.set_visible(False)
 
@@ -4958,6 +5056,8 @@ class TaskbarWidget:
                             self.menu.update_idletasks()
                             self._browser_view.set_visible(True)
                             self._start_browser_hover_watch()
+                        else:
+                            self._sync_ambient_glow(force=True)
 
                 self._menu_anim_timer = self.root.after(10, _tick_in)
         if pin and self._active_view == "chat":
@@ -4971,6 +5071,7 @@ class TaskbarWidget:
             return
         self._hide_slash_popup()
         self._hide_body_veil()
+        self._hide_ambient_glow()
         if hasattr(self, "_browser_view"):
             self._browser_view.set_visible(False)
         self._pinned = False

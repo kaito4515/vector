@@ -187,6 +187,7 @@ class AgentConfig:
     theme_color: str = "blue"
     custom_color_hex: str = ""
     rgb_mode: bool = False
+    ambient_glow: bool = True
     cursor_color: str = "#38BDF8"
     cursor_accent: str = "#BAE6FD"
     move_real_cursor: bool = False

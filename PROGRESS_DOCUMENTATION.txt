@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.6 | Updated: 2026-12-07
+                   Current Version: v0.15.7 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -587,3 +587,24 @@ overlay, and local Ollama LLM integration.
   test_security.py, test_plugins.py, test_animations.py).
 - All modules compile cleanly under Python 3.13 with zero external dependencies.
 ================================================================================
+
+
+v0.15.7 (2026-12-07) — Ambient Tab Gradient Glow & Settings Preference
+--------------------------------------------------------------------------------
+- Added `ambient_glow: bool = True` preference in `config.py` (`AgentConfig`)
+  so users can toggle the top-center radial accent glow on or off from Settings.
+- Added `render_radial_glow_window()` in `win32_utils.py`: computes a compact
+  64x48 premultiplied BGRA radial gradient (<1ms) and HALFTONE-stretches it via
+  GDI `StretchDIBits` into a click-through, non-activating `UpdateLayeredWindow`
+  overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`).
+- Wired `_ambient_glow_win` into `taskbar_widget.py` across Chat, Clipboard,
+  Reminders, and Settings tabs — synced live with theme presets, custom hex,
+  RGB Rainbow Mode, Light/Dark mode, and popup size, while hiding automatically
+  on the Browser tab (which renders its own CSS start-page glow) and during
+  `_body_veil` transitions.
+- Added the **Ambient gradient glow** toggle switch in Settings -> Appearance
+  and updated `browser_app.py` (`_build_start_page_html`, `apply_theme`,
+  `_inject_start_page_theme_live`) so toggling it off also flattens the Browser
+  start page background live.
+- Added `test_ambient_glow_setting_and_browser_html_sync` in `test_animations.py`
+  (49/49 unit tests passing).
