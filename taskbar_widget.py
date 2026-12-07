@@ -573,6 +573,28 @@ class IconButton(tk.Canvas):
         self.itemconfigure(self._bg_id, fill=hover_fill if self._hovered else fill)
         self._redraw_icon()
 
+    def set_fade(self, alpha: float, bg_surface: str) -> None:
+        """Smoothly blend this button's fill, icon, and active underline against bg_surface."""
+        u = max(0.0, min(1.0, float(alpha)))
+        target_bg = self._hover_fill if self._hovered else self._fill
+        target_fg = self._hover_fg if self._hovered else self._fg
+        self.itemconfigure(self._bg_id, fill=_lerp_hex(bg_surface, target_bg, u))
+        if self._active:
+            self.itemconfigure(self._underline_id, fill=_lerp_hex(bg_surface, self._underline_accent, u))
+        fg_col = _lerp_hex(bg_surface, target_fg, u)
+        for iid in self._icon_ids:
+            try:
+                itype = self.type(iid)
+                if itype in ("line", "text", "polygon"):
+                    self.itemconfigure(iid, fill=fg_col)
+                elif itype in ("oval", "rectangle", "arc"):
+                    if str(self.itemcget(iid, "fill") or ""):
+                        self.itemconfigure(iid, fill=fg_col)
+                    if str(self.itemcget(iid, "outline") or ""):
+                        self.itemconfigure(iid, outline=fg_col)
+            except Exception:
+                pass
+
 
 class SlimScrollbar(tk.Canvas):
     """Sleek dark-themed rounded scrollbar that pairs with any scrollable tk.Canvas."""
@@ -1341,6 +1363,19 @@ class TaskbarWidget:
         self.menu.update_idletasks()
         menu_hwnd = int(self.menu.winfo_id())
         win32_utils.make_window_toolwindow(menu_hwnd)
+
+        # Solid BG_PANEL click-through veil positioned over self._body for true 60fps DWM element fades
+        # without ever making self.menu translucent (zero desktop bleed-through / background color shift).
+        self._body_veil = tk.Toplevel(self.root)
+        self._body_veil.overrideredirect(True)
+        self._body_veil.attributes("-topmost", True)
+        self._body_veil.configure(bg=BG_PANEL)
+        self._body_veil.withdraw()
+        self._body_veil.update_idletasks()
+        self._body_veil_hwnd = int(self._body_veil.winfo_id())
+        win32_utils.make_window_click_through(self._body_veil_hwnd, transparent_rgb=None)
+        win32_utils.apply_win11_rounded_corners(self._body_veil_hwnd)
+        self._body_veil_visible = False
 
         # Load persisted conversation history or show a clean non-bubble welcome banner
         self._welcome_frame: Optional[tk.Frame] = None
@@ -3327,6 +3362,11 @@ class TaskbarWidget:
                 self._transition_canvas.configure(bg=BG_PANEL)
             except Exception:
                 pass
+        if hasattr(self, "_body_veil"):
+            try:
+                self._body_veil.configure(bg=BG_PANEL)
+            except Exception:
+                pass
         self._refresh_send_btn()
 
         # Save button, Add reminder button, toggle switches, scrollbars, and selected color swatch ring
@@ -3446,18 +3486,55 @@ class TaskbarWidget:
             return STATUS_ERR, STATUS_ERR
         return self._accent, TEXT_MAIN
 
-    def _fade_header_elements(self, progress: float) -> None:
-        """Smoothly fade header title and status pill text from header/card bg to full contrast."""
-        u = max(0.0, min(1.0, float(progress)))
-        dot_fg, txt_fg = self._get_status_pill_colors()
+    def _show_body_veil(self, width: int, height: int, alpha: float) -> None:
+        """Position and set opacity on the solid BG_PANEL DWM fade veil over self._body."""
+        if not hasattr(self, "_body_veil") or self._app_closing:
+            return
         try:
-            self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
-            self._status_dot_lbl.configure(fg=_lerp_hex(BG_CARD, dot_fg, u))
-            self._status_text_lbl.configure(fg=_lerp_hex(BG_CARD, txt_fg, u))
+            mx, my = self._compute_menu_pos(width, height)
+            bx = mx + 2
+            by = my + 49
+            bw = max(10, int(width) - 4)
+            bh = max(10, int(height) - 51)
+            self._body_veil.configure(bg=BG_PANEL)
+            self._body_veil.geometry(f"{bw}x{bh}+{bx}+{by}")
+            if not self._body_veil_visible:
+                win32_utils.set_window_alpha(self._body_veil_hwnd, alpha)
+                self._body_veil.deiconify()
+                self._body_veil_visible = True
+            else:
+                win32_utils.set_window_alpha(self._body_veil_hwnd, alpha)
+            win32_utils.keep_window_topmost(self._body_veil_hwnd)
         except Exception:
             pass
 
-    def _show_title_skeleton(self, shimmer: float = 0.0) -> None:
+    def _hide_body_veil(self) -> None:
+        if not hasattr(self, "_body_veil"):
+            return
+        try:
+            if self._body_veil_visible:
+                self._body_veil.withdraw()
+                self._body_veil_visible = False
+        except Exception:
+            self._body_veil_visible = False
+
+    def _fade_header_elements(self, progress: float) -> None:
+        """Smoothly fade header title, status pill (bg+dot+text), and all 7 nav icons from BG_HEADER."""
+        u = max(0.0, min(1.0, float(progress)))
+        dot_fg, txt_fg = self._get_status_pill_colors()
+        pill_bg = _lerp_hex(BG_HEADER, BG_CARD, u)
+        try:
+            self._title_lbl.configure(fg=_lerp_hex(BG_HEADER, TEXT_MAIN, u))
+            self._status_pill.configure(bg=pill_bg)
+            self._status_inner.configure(bg=pill_bg)
+            self._status_dot_lbl.configure(bg=pill_bg, fg=_lerp_hex(pill_bg, dot_fg, u))
+            self._status_text_lbl.configure(bg=pill_bg, fg=_lerp_hex(pill_bg, txt_fg, u))
+            for btn in self._all_nav_btns:
+                btn.set_fade(u, BG_HEADER)
+        except Exception:
+            pass
+
+    def _show_title_skeleton(self, shimmer: float = 0.0, opacity: float = 1.0) -> None:
         """Replace header title, status pill, and right nav icons with pulsing rounded skeleton boxes."""
         self._title_skeleton_active = True
         try:
@@ -3472,8 +3549,11 @@ class TaskbarWidget:
 
             show_status = not bool(getattr(self.config, "use_text_labels", False))
             self._title_skeleton.configure(width=self._header_skel_w if show_status else 62, bg=BG_HEADER)
-            bg_col = _lerp_hex(BG_CARD, BG_CARD_HOVER, shimmer * 0.65)
-            bar_col = _lerp_hex(BG_CARD_HOVER, BORDER_SUBTLE, 0.35 + shimmer * 0.45)
+            op = max(0.0, min(1.0, float(opacity)))
+            raw_bg = _lerp_hex(BG_CARD, BG_CARD_HOVER, shimmer * 0.65)
+            raw_bar = _lerp_hex(BG_CARD_HOVER, BORDER_SUBTLE, 0.35 + shimmer * 0.45)
+            bg_col = _lerp_hex(BG_HEADER, raw_bg, op)
+            bar_col = _lerp_hex(BG_HEADER, raw_bar, op)
             self._title_skeleton.itemconfigure(self._title_skel_bg, fill=bg_col)
             self._title_skeleton.itemconfigure(self._title_skel_bar, fill=bar_col)
             st_state = "normal" if show_status else "hidden"
@@ -3496,6 +3576,7 @@ class TaskbarWidget:
         view_name: str,
         fg_color: Optional[str] = None,
         status_fade: float = 1.0,
+        nav_fade: Optional[float] = None,
     ) -> None:
         """Restore the crisp tab title label, status pill, and right nav icons in the header."""
         self._title_skeleton_active = False
@@ -3513,11 +3594,18 @@ class TaskbarWidget:
             if not bool(getattr(self.config, "use_text_labels", False)):
                 if not self._status_pill.winfo_manager():
                     self._status_pill.pack(side="left", padx=(5, 0))
-                dot_fg, txt_fg = self._get_status_pill_colors()
                 u = max(0.0, min(1.0, float(status_fade)))
-                self._status_dot_lbl.configure(fg=_lerp_hex(BG_CARD, dot_fg, u))
-                self._status_text_lbl.configure(fg=_lerp_hex(BG_CARD, txt_fg, u))
+                pill_bg = _lerp_hex(BG_HEADER, BG_CARD, u)
+                dot_fg, txt_fg = self._get_status_pill_colors()
+                self._status_pill.configure(bg=pill_bg)
+                self._status_inner.configure(bg=pill_bg)
+                self._status_dot_lbl.configure(bg=pill_bg, fg=_lerp_hex(pill_bg, dot_fg, u))
+                self._status_text_lbl.configure(bg=pill_bg, fg=_lerp_hex(pill_bg, txt_fg, u))
             self._update_nav_tabs()
+            if nav_fade is not None:
+                nf = max(0.0, min(1.0, float(nav_fade)))
+                for btn in self._all_nav_btns:
+                    btn.set_fade(nf, BG_HEADER)
         except Exception:
             pass
 
@@ -3605,6 +3693,7 @@ class TaskbarWidget:
                 pass
             self._resize_anim_timer = None
         self._resize_animating = False
+        self._hide_body_veil()
         if restore_title and self._title_skeleton_active:
             self._show_title_text(self._active_view)
 
@@ -3626,7 +3715,7 @@ class TaskbarWidget:
             return 280
 
     def _animate_popup_size_change(self, target_w: int, target_h: int) -> None:
-        """Fade out the active tab, smoothly resize the empty solid panel at 60fps, then fade the tab back in."""
+        """Silky DWM fade-out of real tab elements -> 60fps empty-panel resize -> silky DWM fade-in."""
         self._cancel_resize_anim(restore_title=True)
         if self._app_closing or not self._menu_open or self._menu_closing or self._menu_animating:
             self._current_menu_w = target_w
@@ -3654,7 +3743,6 @@ class TaskbarWidget:
                 self._browser_view.sync_bounds()
             return
 
-        # Remember current Settings scroll offset so resizing in-place never jumps the scroll bar
         saved_scroll = 0.0
         try:
             if active_view == "settings":
@@ -3662,23 +3750,20 @@ class TaskbarWidget:
         except Exception:
             saved_scroll = 0.0
 
-        if hasattr(self, "_browser_view"):
-            self._browser_view.set_visible(False)
-
         self._resize_animating = True
         self._menu_alpha = 1.0
         try:
             self.menu.attributes("-alpha", 1.0)
         except Exception:
             pass
-        self._show_title_skeleton(0.20)
-        self._unpack_all_views()
-        self._transition_canvas.pack(fill="both", expand=True)
-        self._draw_body_skeleton(active_view, start_w, 0.85)
+        # Swap header into pulsing skeleton boxes immediately (preventing icon movement jitter)
+        # while the real tab body smoothly fades out under the solid BG_PANEL DWM veil.
+        self._show_title_skeleton(0.15, opacity=0.25)
+        self._show_body_veil(start_w, start_h, 0.0)
 
         t0 = time.perf_counter()
-        dur_s = dur_ms / 1000.0
-        cleared = {"done": False}
+        dur_s = max(0.12, dur_ms / 1000.0)
+        unpacked = {"done": False}
         revealed = {"done": False}
         last_geom = {"w": start_w, "h": start_h}
 
@@ -3686,23 +3771,27 @@ class TaskbarWidget:
             if self._app_closing or not self._menu_open or self._menu_closing:
                 self._resize_anim_timer = None
                 self._resize_animating = False
+                self._hide_body_veil()
                 return
             p = min(1.0, (time.perf_counter() - t0) / dur_s)
 
-            if p < 0.22:
-                # Phase 1: Smoothly fade out tab skeleton into solid BG_PANEL
-                u = _smootherstep(p / 0.22)
-                self._show_title_skeleton(0.20 + 0.45 * u)
-                self._draw_body_skeleton(active_view, start_w, max(0.0, 0.85 * (1.0 - u)))
-            elif p < 0.80:
-                # Phase 2: Resize clean empty solid panel with ZERO child widget reflows (glass-smooth 60fps!)
-                if not cleared["done"]:
-                    cleared["done"] = True
-                    try:
-                        self._transition_canvas.delete("all")
-                    except Exception:
-                        pass
-                u = (p - 0.22) / 0.58
+            if p < 0.30:
+                # Phase 1: Real tab body fades smoothly out into solid BG_PANEL; header skeletons fade in
+                u = _smootherstep(p / 0.30)
+                self._show_body_veil(start_w, start_h, u)
+                self._show_title_skeleton(0.15 + 0.45 * u, opacity=0.25 + 0.75 * u)
+            elif p < 0.70:
+                # Phase 2: Unpack body while 100% veiled, drop veil seamlessly, glide empty panel at 60fps
+                if not unpacked["done"]:
+                    unpacked["done"] = True
+                    if hasattr(self, "_browser_view"):
+                        self._browser_view.set_visible(False)
+                    self._unpack_all_views()
+                    self._transition_canvas.delete("all")
+                    self._transition_canvas.configure(bg=BG_PANEL)
+                    self._transition_canvas.pack(fill="both", expand=True)
+                    self._hide_body_veil()
+                u = (p - 0.30) / 0.40
                 ease = _smootherstep(u)
                 cur_w = int(round(start_w + (target_w - start_w) * ease))
                 cur_h = int(round(start_h + (target_h - start_h) * ease))
@@ -3714,9 +3803,11 @@ class TaskbarWidget:
                     cur_mx, cur_my = self._compute_menu_pos(cur_w, cur_h)
                     self.menu.geometry(f"{cur_w}x{cur_h}+{cur_mx}+{cur_my}")
                 shimmer = 0.55 + 0.45 * (1.0 - abs(2.0 * u - 1.0))
-                self._show_title_skeleton(shimmer)
+                # Gently fade skeletons down near end of morph so Phase 3 header reveal is silky
+                skel_op = 1.0 if u < 0.75 else max(0.0, 1.0 - _smootherstep((u - 0.75) / 0.25))
+                self._show_title_skeleton(shimmer, opacity=skel_op)
             else:
-                # Phase 3: Snap exact final size, pack real tab ONCE (zero button jitter!), fade title back in
+                # Phase 3: Cover new exact-size tab at alpha=1.0, pack real tab ONCE, fade veil 1->0 & header 0->1
                 if not revealed["done"]:
                     revealed["done"] = True
                     self._current_menu_w = target_w
@@ -3724,6 +3815,7 @@ class TaskbarWidget:
                     end_mx, end_my = self._compute_menu_pos(target_w, target_h)
                     self._menu_target_pos = (end_mx, end_my)
                     self.menu.geometry(f"{target_w}x{target_h}+{end_mx}+{end_my}")
+                    self._show_body_veil(target_w, target_h, 1.0)
                     self._pack_view_content(active_view, preserve_scroll=True)
                     if active_view == "settings" and saved_scroll > 0.0:
                         try:
@@ -3731,8 +3823,12 @@ class TaskbarWidget:
                             self._settings_canvas.yview_moveto(saved_scroll)
                         except Exception:
                             pass
-                    self._show_title_text(active_view, fg_color=BG_HEADER, status_fade=0.0)
-                u = _smootherstep((p - 0.80) / 0.20)
+                    if active_view == "browser" and hasattr(self, "_browser_view"):
+                        self.menu.update_idletasks()
+                        self._browser_view.set_visible(True)
+                    self._show_title_text(active_view, fg_color=BG_HEADER, status_fade=0.0, nav_fade=0.0)
+                u = _smootherstep((p - 0.70) / 0.30)
+                self._show_body_veil(target_w, target_h, max(0.0, 1.0 - u))
                 self._fade_header_elements(u)
 
             if p < 1.0:
@@ -3740,7 +3836,8 @@ class TaskbarWidget:
             else:
                 self._resize_anim_timer = None
                 self._resize_animating = False
-                self._show_title_text(active_view, fg_color=TEXT_MAIN)
+                self._hide_body_veil()
+                self._show_title_text(active_view, fg_color=TEXT_MAIN, status_fade=1.0, nav_fade=1.0)
                 self.menu.update_idletasks()
                 win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
                 if self._active_view == "browser" and self._menu_open and not self._menu_closing:
@@ -3758,10 +3855,10 @@ class TaskbarWidget:
         start_w: int,
         target_w: int,
     ) -> None:
-        """Silky wall-clock 60fps solid-background tab transition using quintic smootherstep easing.
+        """Silky 60fps solid-background tab transition with true DWM body & header fades.
 
-        Fades out outgoing elements, resizes a clean empty solid panel (zero widget reflows), then reveals
-        the incoming tab & fades its title back in. Keeps window opacity locked at 1.0 (no color shift).
+        Fades out real outgoing elements into solid BG_PANEL, smoothly glides width (if changing)
+        with pulsing header skeletons, then smoothly fades in real incoming elements & header.
         """
         self._cancel_resize_anim()
         if self._app_closing or not self._menu_open or self._menu_closing:
@@ -3778,13 +3875,15 @@ class TaskbarWidget:
 
         base_ms = self._get_transition_ms()
         if base_ms <= 0:
+            if hasattr(self, "_browser_view") and target_view != "browser":
+                self._browser_view.set_visible(False)
             self._current_menu_w = target_w
             self._current_menu_h = self.menu_h
             end_mx, end_my = self._compute_menu_pos(target_w, self.menu_h)
             self._menu_target_pos = (end_mx, end_my)
             self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
             self._pack_view_content(target_view)
-            self._show_title_text(target_view, fg_color=TEXT_MAIN)
+            self._show_title_text(target_view, fg_color=TEXT_MAIN, status_fade=1.0, nav_fade=1.0)
             self.menu.update_idletasks()
             win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
             if self._active_view == "browser" and self._menu_open and not self._menu_closing:
@@ -3794,41 +3893,47 @@ class TaskbarWidget:
                 self._scroll_chat_to_bottom()
             return
 
-        eff_ms = base_ms if start_w != target_w else max(90, int(round(base_ms * 0.68)))
+        needs_resize = start_w != target_w
+        eff_ms = base_ms if needs_resize else max(120, int(round(base_ms * 0.78)))
         dur_s = eff_ms / 1000.0
         self._resize_animating = True
-        self._show_title_skeleton(0.20)
-
-        self._unpack_all_views()
-        self._transition_canvas.pack(fill="both", expand=True)
-        self._draw_body_skeleton(prev_view, start_w, 0.85)
+        self._show_title_skeleton(0.15, opacity=0.25)
+        self._show_body_veil(start_w, self.menu_h, 0.0)
 
         t0 = time.perf_counter()
-        cleared = {"done": False}
+        unpacked = {"done": False}
         revealed = {"done": False}
         last_geom = {"w": start_w}
+
+        p_out_end = 0.30 if needs_resize else 0.45
+        p_morph_end = 0.70 if needs_resize else 0.45
 
         def _tick() -> None:
             if self._app_closing or not self._menu_open or self._menu_closing:
                 self._resize_anim_timer = None
                 self._resize_animating = False
+                self._hide_body_veil()
                 return
 
             p = min(1.0, (time.perf_counter() - t0) / dur_s)
 
-            if p < 0.22:
-                u = _smootherstep(p / 0.22)
-                self._show_title_skeleton(0.20 + 0.45 * u)
-                self._draw_body_skeleton(prev_view, start_w, max(0.0, 0.85 * (1.0 - u)))
-            elif p < 0.78:
-                # Resize clean empty solid panel with ZERO canvas polygon redraws -> true 60fps glide
-                if not cleared["done"]:
-                    cleared["done"] = True
-                    try:
-                        self._transition_canvas.delete("all")
-                    except Exception:
-                        pass
-                u = (p - 0.22) / 0.56
+            if p < p_out_end:
+                # Phase 1: Real outgoing tab body dissolves smoothly into solid BG_PANEL
+                u = _smootherstep(p / p_out_end)
+                self._show_body_veil(start_w, self.menu_h, u)
+                self._show_title_skeleton(0.15 + 0.45 * u, opacity=0.25 + 0.75 * u)
+            elif needs_resize and p < p_morph_end:
+                # Phase 2: Unpack outgoing tab while 100% veiled, glide empty panel smoothly at 60fps
+                if not unpacked["done"]:
+                    unpacked["done"] = True
+                    if hasattr(self, "_browser_view"):
+                        self._browser_view.set_visible(False)
+                    self._unpack_all_views()
+                    self._transition_canvas.delete("all")
+                    self._transition_canvas.configure(bg=BG_PANEL)
+                    self._transition_canvas.pack(fill="both", expand=True)
+                    self._hide_body_veil()
+                u = (p - p_out_end) / (p_morph_end - p_out_end)
                 ease = _smootherstep(u)
                 cur_w = int(round(start_w + (target_w - start_w) * ease))
                 self._current_menu_w = cur_w
@@ -3837,18 +3942,27 @@ class TaskbarWidget:
                     cur_mx, cur_my = self._compute_menu_pos(cur_w, self.menu_h)
                     self.menu.geometry(f"{cur_w}x{self.menu_h}+{cur_mx}+{cur_my}")
                 shimmer = 0.55 + 0.45 * (1.0 - abs(2.0 * u - 1.0))
-                self._show_title_skeleton(shimmer)
+                skel_op = 1.0 if u < 0.75 else max(0.0, 1.0 - _smootherstep((u - 0.75) / 0.25))
+                self._show_title_skeleton(shimmer, opacity=skel_op)
             else:
+                # Phase 3: Cover exact-size destination at alpha=1.0, pack incoming tab, fade veil 1->0 & header 0->1
                 if not revealed["done"]:
                     revealed["done"] = True
+                    if hasattr(self, "_browser_view") and target_view != "browser":
+                        self._browser_view.set_visible(False)
                     self._current_menu_w = target_w
                     self._current_menu_h = self.menu_h
                     end_mx, end_my = self._compute_menu_pos(target_w, self.menu_h)
                     self._menu_target_pos = (end_mx, end_my)
                     self.menu.geometry(f"{target_w}x{self.menu_h}+{end_mx}+{end_my}")
+                    self._show_body_veil(target_w, self.menu_h, 1.0)
                     self._pack_view_content(target_view)
-                    self._show_title_text(target_view, fg_color=BG_HEADER, status_fade=0.0)
-                u = _smootherstep((p - 0.78) / 0.22)
+                    if target_view == "browser" and hasattr(self, "_browser_view"):
+                        self.menu.update_idletasks()
+                        self._browser_view.set_visible(True)
+                    self._show_title_text(target_view, fg_color=BG_HEADER, status_fade=0.0, nav_fade=0.0)
+                u = _smootherstep((p - p_morph_end) / max(0.01, 1.0 - p_morph_end))
+                self._show_body_veil(target_w, self.menu_h, max(0.0, 1.0 - u))
                 self._fade_header_elements(u)
 
             if p < 1.0:
@@ -3856,7 +3970,8 @@ class TaskbarWidget:
             else:
                 self._resize_anim_timer = None
                 self._resize_animating = False
-                self._show_title_text(target_view, fg_color=TEXT_MAIN)
+                self._hide_body_veil()
+                self._show_title_text(target_view, fg_color=TEXT_MAIN, status_fade=1.0, nav_fade=1.0)
                 self.menu.update_idletasks()
                 win32_utils.keep_window_topmost(int(self.menu.winfo_id()))
                 if self._active_view == "browser" and self._menu_open and not self._menu_closing:
@@ -3885,7 +4000,14 @@ class TaskbarWidget:
         self._hide_slash_popup()
         self._stop_browser_hover_watch()
         self._cancel_resize_anim()
-        if hasattr(self, "_browser_view"):
+
+        will_animate = bool(
+            self._menu_open
+            and not self._menu_closing
+            and not self._menu_animating
+            and self._get_transition_ms() > 0
+        )
+        if hasattr(self, "_browser_view") and not (will_animate and prev_view == "browser"):
             self._browser_view.set_visible(False)
 
         self._active_view = target
@@ -4427,6 +4549,7 @@ class TaskbarWidget:
         self.cancel_all_timers()
 
         self._hide_slash_popup()
+        self._hide_body_veil()
         if hasattr(self, "_browser_view"):
             self._browser_view.set_visible(False)
 
@@ -4845,6 +4968,7 @@ class TaskbarWidget:
         if not force and self._pinned:
             return
         self._hide_slash_popup()
+        self._hide_body_veil()
         if hasattr(self, "_browser_view"):
             self._browser_view.set_visible(False)
         self._pinned = False

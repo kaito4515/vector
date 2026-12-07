@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.4 | Updated: 2026-12-07
+                   Current Version: v0.15.5 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -555,6 +555,18 @@ overlay, and local Ollama LLM integration.
     transition clicks onto the adjacent Clipboard tab.
   - Added Clear Chat full-width and nav-skeleton assertions in
     test_animations.py.
+
+
+[v0.15.5 — 2026-12-07] Hardware-Composited Element Fade-In / Fade-Out
+  Improved:
+  - Added a click-through, non-activating solid BG_PANEL DWM fade veil
+    (_body_veil) over self._body in taskbar_widget.py so real tab elements
+    (Chat bubbles, Settings controls, Reminders, Clipboard, and live WebView2
+    pages) smoothly dissolve out (alpha 0->1) and smoothly materialize back in
+    (alpha 1->0) at 60fps while self.menu stays 100% opaque (zero color shift).
+  - Added IconButton.set_fade() and extended _fade_header_elements() plus
+    skeleton opacity breathing so header title, status pill (bg+dot+text),
+    skeleton boxes, and all 7 nav icons fade smoothly in sync with the body.
 
 
 6. VERIFICATION STATUS

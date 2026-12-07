@@ -148,13 +148,15 @@ class AnimationTests(unittest.TestCase):
         mx_browser, _ = self.widget._compute_menu_pos(self.widget.MENU_W_BROWSER)
         self.assertEqual(mx_browser + self.widget.MENU_W_BROWSER, right_edge)
 
-        # Transition Browser -> Chat: WebView2 hides immediately & title skeleton shows during morph
+        # Transition Browser -> Chat: body veil fades Browser out, skeleton shows during morph
         self.widget._switch_view("chat")
-        self.assertFalse(self.widget._browser_view._visible)
+        self.assertTrue(self.widget._body_veil_visible)
         self.assertTrue(self.widget._title_skeleton_active)
         self.assertTrue(self.widget._resize_animating)
         self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
         self.assertFalse(self.widget._resize_animating)
+        self.assertFalse(self.widget._body_veil_visible)
+        self.assertFalse(self.widget._browser_view._visible)
         self.assertFalse(self.widget._title_skeleton_active)
         self.assertEqual(self.widget._title_lbl.cget("text"), "Vector")
         self.assertEqual(self.widget._current_menu_w, self.widget.MENU_W_DEFAULT)
@@ -243,16 +245,17 @@ class AnimationTests(unittest.TestCase):
         self.widget.open_menu(pin=True)
         self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
 
-        # Switch to Medium -> hides live tab, status pill, and nav icons into skeletons during resize
+        # Switch to Medium -> DWM body veil fades live tab out, unpacks for zero-jitter resize, then fades back in
         self.widget._select_popup_size("medium")
         self.assertEqual(self.config.popup_size, "medium")
         self.assertTrue(self.widget._resize_animating)
+        self.assertTrue(self.widget._body_veil_visible)
         self.assertTrue(self.widget._title_skeleton_active)
-        self.assertFalse(bool(self.widget._chat_view.winfo_manager()))
         self.assertFalse(bool(self.widget._status_pill.winfo_manager()))
         self.assertFalse(bool(self.widget._nav_bar.winfo_manager()))
         self.assertTrue(bool(self.widget._nav_skeleton.winfo_manager()))
         self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
+        self.assertFalse(self.widget._body_veil_visible)
         self.assertFalse(self.widget._title_skeleton_active)
         self.assertTrue(bool(self.widget._chat_view.winfo_manager()))
         self.assertTrue(bool(self.widget._status_pill.winfo_manager()))
