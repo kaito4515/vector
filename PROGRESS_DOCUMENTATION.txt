@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.3 | Updated: 2026-12-06
+                   Current Version: v0.15.4 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -541,6 +541,20 @@ overlay, and local Ollama LLM integration.
     the status skeleton box) so the fixed-width status pill never clips on
     either side at any Windows DPI scaling while keeping header buttons steady.
   - Added a width-vs-reqwidth non-clipping assertion in test_animations.py.
+
+
+[v0.15.4 — 2026-12-07] Skeleton Header Nav Icons, Unclipped Small Header & Browser Tab Click Fix
+  Fixed / Improved:
+  - Grouped all 7 right-side header nav icons into _right_h/_nav_bar packed
+    FIRST (side="right") with crisp 24x24px buttons in taskbar_widget.py so
+    the Clear Chat button can never be compressed or clipped on Small (392px)
+    at any Windows DPI scaling.
+  - Added _nav_skeleton (7 pulsing rounded icon skeleton boxes) swapped in
+    place of _nav_bar during tab switches and popup resizes (resetting hover
+    states cleanly), eliminating icon movement jitter and accidental mid-
+    transition clicks onto the adjacent Clipboard tab.
+  - Added Clear Chat full-width and nav-skeleton assertions in
+    test_animations.py.
 
 
 6. VERIFICATION STATUS

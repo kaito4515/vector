@@ -118,11 +118,13 @@ class AnimationTests(unittest.TestCase):
         mx_chat, _ = self.widget._compute_menu_pos(self.widget.MENU_W_DEFAULT)
         right_edge = mx_chat + self.widget.MENU_W_DEFAULT
 
-        # Transition Chat -> Browser: title becomes skeleton, Browser view stays hidden during morph,
-        # and window opacity stays locked at 1.0 (no background color shift!)
+        # Transition Chat -> Browser: title, status pill, and nav icons all become skeletons,
+        # Browser view stays hidden during morph, and window opacity stays locked at 1.0
         self.widget._switch_view("browser")
         self.assertTrue(self.widget._resize_animating)
         self.assertTrue(self.widget._title_skeleton_active)
+        self.assertFalse(bool(self.widget._nav_bar.winfo_manager()))
+        self.assertTrue(bool(self.widget._nav_skeleton.winfo_manager()))
         self.assertFalse(self.widget._browser_view._visible)
         self.assertAlmostEqual(self.widget._menu_alpha, 1.0, places=2)
 
@@ -190,6 +192,8 @@ class AnimationTests(unittest.TestCase):
 
         self.assertEqual(w_pill_idle, w_pill_working)
         self.assertEqual(x_idle, x_working)
+        # Ensure Clear Chat button is never compressed/clipped on Small (392px)
+        self.assertEqual(self.widget._clear_chat_btn.winfo_width(), 24)
         # Ensure '● Working' fits cleanly inside the pill with margin on both sides (never clipped!)
         self.assertGreaterEqual(w_pill_working, self.widget._status_inner.winfo_reqwidth() + 6)
 
@@ -239,17 +243,21 @@ class AnimationTests(unittest.TestCase):
         self.widget.open_menu(pin=True)
         self.assertTrue(self._wait_until(lambda: not self.widget._menu_animating, 1000))
 
-        # Switch to Medium -> hides live tab & status pill into skeleton during resize, then restores both cleanly
+        # Switch to Medium -> hides live tab, status pill, and nav icons into skeletons during resize
         self.widget._select_popup_size("medium")
         self.assertEqual(self.config.popup_size, "medium")
         self.assertTrue(self.widget._resize_animating)
         self.assertTrue(self.widget._title_skeleton_active)
         self.assertFalse(bool(self.widget._chat_view.winfo_manager()))
         self.assertFalse(bool(self.widget._status_pill.winfo_manager()))
+        self.assertFalse(bool(self.widget._nav_bar.winfo_manager()))
+        self.assertTrue(bool(self.widget._nav_skeleton.winfo_manager()))
         self.assertTrue(self._wait_until(lambda: not self.widget._resize_animating, 1200))
         self.assertFalse(self.widget._title_skeleton_active)
         self.assertTrue(bool(self.widget._chat_view.winfo_manager()))
         self.assertTrue(bool(self.widget._status_pill.winfo_manager()))
+        self.assertTrue(bool(self.widget._nav_bar.winfo_manager()))
+        self.assertFalse(bool(self.widget._nav_skeleton.winfo_manager()))
         exp_m_w, exp_m_br, exp_m_h = self.widget._resolve_popup_dimensions("medium")
         self.assertEqual(self.widget._current_menu_w, exp_m_w)
         self.assertEqual(self.widget._current_menu_h, exp_m_h)

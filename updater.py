@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional
 
 APP_DIR = Path(__file__).resolve().parent
 VERSION_FILE = APP_DIR / ".vector_version"
-APP_VERSION = "0.15.3"
+APP_VERSION = "0.15.4"
 
 REPO_OWNER = "kaito4515"
 REPO_NAME = "vector"

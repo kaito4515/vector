@@ -1138,6 +1138,98 @@ class TaskbarWidget:
         header.pack(side="top", fill="x")
         header.pack_propagate(False)
 
+        txt_mode = self.config.use_text_labels
+
+        # Pack right-side navigation container FIRST so nav buttons (including Clear Chat)
+        # can never be compressed or clipped on Small (392px) at any Windows DPI scaling.
+        self._right_h = tk.Frame(header, bg=BG_HEADER)
+        self._right_h.pack(side="right", padx=(2, 8), pady=11)
+
+        self._nav_bar = tk.Frame(self._right_h, bg=BG_HEADER)
+        self._nav_bar.pack(side="right")
+
+        self._quit_btn = IconButton(
+            self._nav_bar, "close", self.on_quit,
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill="#2E151B",
+            fg=TEXT_MUTED, hover_fg=STATUS_ERR, width=24, height=24, radius=8, icon_size=10.5,
+            text_label="Quit", text_width=34, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._quit_btn.pack(side="right", padx=(2, 0))
+
+        self._settings_btn = IconButton(
+            self._nav_bar, "sliders", lambda: self._switch_view("settings"),
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
+            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=24, height=24, radius=8, icon_size=11.5,
+            text_label="Prefs", text_width=38, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._settings_btn.pack(side="right", padx=1)
+
+        self._reminders_btn = IconButton(
+            self._nav_bar, "bell", lambda: self._switch_view("reminders"),
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
+            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=24, height=24, radius=8, icon_size=11.5,
+            text_label="Remind", text_width=46, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._reminders_btn.pack(side="right", padx=1)
+
+        self._clipboard_btn = IconButton(
+            self._nav_bar, "clipboard", lambda: self._switch_view("clipboard"),
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
+            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=24, height=24, radius=8, icon_size=11.5,
+            text_label="Clips", text_width=36, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._clipboard_btn.pack(side="right", padx=1)
+
+        self._browser_btn = IconButton(
+            self._nav_bar, "globe", lambda: self._switch_view("browser"),
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
+            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=24, height=24, radius=8, icon_size=11.5,
+            text_label="Web", text_width=32, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._browser_btn.pack(side="right", padx=1)
+
+        self._chat_btn = IconButton(
+            self._nav_bar, "chat", lambda: self._switch_view("chat"),
+            bg_parent=BG_HEADER, fill=BG_CARD, hover_fill=BG_CARD_HOVER,
+            fg=self._accent, hover_fg=self._accent, width=24, height=24, radius=8, icon_size=11.5,
+            text_label="Chat", text_width=34, text_mode=txt_mode, text_font=("Segoe UI Semibold", 8),
+        )
+        self._chat_btn.pack(side="right", padx=1)
+
+        self._clear_chat_btn = IconButton(
+            self._nav_bar, "trash", self.clear_chat,
+            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill="#2E151B",
+            fg=TEXT_MUTED, hover_fg=STATUS_ERR, width=24, height=24, radius=8, icon_size=11.0,
+            text_label="Clear", text_width=36, text_mode=txt_mode, text_font=("Segoe UI", 8),
+        )
+        self._clear_chat_btn.pack(side="right", padx=(0, 2))
+
+        self._all_nav_btns = (
+            self._clear_chat_btn,
+            self._chat_btn,
+            self._browser_btn,
+            self._clipboard_btn,
+            self._reminders_btn,
+            self._settings_btn,
+            self._quit_btn,
+        )
+
+        # Sleek skeleton placeholder replacing all 7 header icons during transitions & resizes
+        self._nav_skeleton = tk.Canvas(
+            self._right_h,
+            width=184,
+            height=24,
+            bg=BG_HEADER,
+            highlightthickness=0,
+            bd=0,
+        )
+        self._nav_skel_ids: List[int] = []
+        for idx in range(7):
+            x1 = 2 + idx * 26
+            self._nav_skel_ids.append(
+                _draw_rounded_rect(self._nav_skeleton, x1, 2, x1 + 22, 22, r=7, fill=BG_CARD, outline="")
+            )
+
         left_h = tk.Frame(header, bg=BG_HEADER)
         left_h.pack(side="left", padx=(10, 2), pady=10)
 
@@ -1153,12 +1245,12 @@ class TaskbarWidget:
         # Measure '● Working' at live DPI so the fixed status pill never clips on either side
         try:
             _pill_font = tkfont.Font(root=self.root, family="Segoe UI Semibold", size=8)
-            self._status_pill_w = max(80, int(_pill_font.measure("● Working")) + 20)
-            self._status_pill_h = max(22, int(_pill_font.metrics("linespace")) + 6)
+            self._status_pill_w = max(72, int(_pill_font.measure("● Working")) + 16)
+            self._status_pill_h = max(21, int(_pill_font.metrics("linespace")) + 6)
         except Exception:
-            self._status_pill_w = 84
+            self._status_pill_w = 76
             self._status_pill_h = 22
-        self._header_skel_w = 70 + self._status_pill_w
+        self._header_skel_w = 68 + self._status_pill_w
 
         # Sleek rounded skeleton placeholder covering BOTH the tab title and status pill during transitions
         self._title_skeleton = tk.Canvas(
@@ -1171,24 +1263,24 @@ class TaskbarWidget:
         )
         _sh = self._status_pill_h
         self._title_skel_bg = _draw_rounded_rect(
-            self._title_skeleton, 1, 2, 63, _sh - 2, r=7, fill=BG_CARD, outline=""
+            self._title_skeleton, 1, 2, 61, _sh - 2, r=7, fill=BG_CARD, outline=""
         )
         self._title_skel_bar = _draw_rounded_rect(
-            self._title_skeleton, 9, _sh // 2 - 3, 42, _sh // 2 + 3, r=3, fill=BG_CARD_HOVER, outline=""
+            self._title_skeleton, 9, _sh // 2 - 3, 40, _sh // 2 + 3, r=3, fill=BG_CARD_HOVER, outline=""
         )
         self._status_skel_bg = _draw_rounded_rect(
-            self._title_skeleton, 70, 1, self._header_skel_w - 1, _sh - 1, r=8, fill=BG_CARD, outline=""
+            self._title_skeleton, 68, 1, self._header_skel_w - 1, _sh - 1, r=8, fill=BG_CARD, outline=""
         )
         self._status_skel_dot = self._title_skeleton.create_oval(
-            80, _sh // 2 - 3, 86, _sh // 2 + 3, fill=BG_CARD_HOVER, outline=""
+            77, _sh // 2 - 3, 83, _sh // 2 + 3, fill=BG_CARD_HOVER, outline=""
         )
         self._status_skel_bar = _draw_rounded_rect(
-            self._title_skeleton, 91, _sh // 2 - 3, self._header_skel_w - 11, _sh // 2 + 3, r=3, fill=BG_CARD_HOVER, outline=""
+            self._title_skeleton, 88, _sh // 2 - 3, self._header_skel_w - 10, _sh // 2 + 3, r=3, fill=BG_CARD_HOVER, outline=""
         )
 
         # Fixed-width status pill (DPI-measured) so 'Idle' <-> 'Working' never clips or shifts header buttons
         self._status_pill = tk.Frame(left_h, bg=BG_CARD, width=self._status_pill_w, height=self._status_pill_h)
-        self._status_pill.pack(side="left", padx=(6, 0))
+        self._status_pill.pack(side="left", padx=(5, 0))
         self._status_pill.pack_propagate(False)
         self._status_inner = tk.Frame(self._status_pill, bg=BG_CARD)
         self._status_inner.place(relx=0.5, rely=0.5, anchor="center")
@@ -1210,64 +1302,6 @@ class TaskbarWidget:
         self._status_text_lbl.pack(side="left")
         for _w in (self._status_pill, self._status_inner, self._status_dot_lbl, self._status_text_lbl):
             _w.bind("<Button-1>", self._on_status_pill_click)
-
-        txt_mode = self.config.use_text_labels
-
-        self._quit_btn = IconButton(
-            header, "close", self.on_quit,
-            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill="#2E151B",
-            fg=TEXT_MUTED, hover_fg=STATUS_ERR, width=26, height=26, radius=9, icon_size=11.0,
-            text_label="Quit", text_width=36, text_mode=txt_mode, text_font=("Segoe UI", 8),
-        )
-        self._quit_btn.pack(side="right", padx=(2, 10))
-
-        self._settings_btn = IconButton(
-            header, "sliders", lambda: self._switch_view("settings"),
-            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
-            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=26, height=26, radius=9, icon_size=12.0,
-            text_label="Prefs", text_width=40, text_mode=txt_mode, text_font=("Segoe UI", 8),
-        )
-        self._settings_btn.pack(side="right", padx=1)
-
-        self._reminders_btn = IconButton(
-            header, "bell", lambda: self._switch_view("reminders"),
-            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
-            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=26, height=26, radius=9, icon_size=12.0,
-            text_label="Remind", text_width=48, text_mode=txt_mode, text_font=("Segoe UI", 8),
-        )
-        self._reminders_btn.pack(side="right", padx=1)
-
-        self._clipboard_btn = IconButton(
-            header, "clipboard", lambda: self._switch_view("clipboard"),
-            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
-            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=26, height=26, radius=9, icon_size=12.0,
-            text_label="Clips", text_width=38, text_mode=txt_mode, text_font=("Segoe UI", 8),
-        )
-        self._clipboard_btn.pack(side="right", padx=1)
-
-        self._browser_btn = IconButton(
-            header, "globe", lambda: self._switch_view("browser"),
-            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill=BG_CARD,
-            fg=TEXT_MUTED, hover_fg=TEXT_MAIN, width=26, height=26, radius=9, icon_size=12.0,
-            text_label="Web", text_width=34, text_mode=txt_mode, text_font=("Segoe UI", 8),
-        )
-        self._browser_btn.pack(side="right", padx=1)
-
-        self._chat_btn = IconButton(
-            header, "chat", lambda: self._switch_view("chat"),
-            bg_parent=BG_HEADER, fill=BG_CARD, hover_fill=BG_CARD_HOVER,
-            fg=self._accent, hover_fg=self._accent, width=26, height=26, radius=9, icon_size=12.0,
-            text_label="Chat", text_width=36, text_mode=txt_mode, text_font=("Segoe UI Semibold", 8),
-        )
-        self._chat_btn.pack(side="right", padx=1)
-
-        self._clear_chat_btn = IconButton(
-            header, "trash", self.clear_chat,
-            bg_parent=BG_HEADER, fill=BG_HEADER, hover_fill="#2E151B",
-            fg=TEXT_MUTED, hover_fg=STATUS_ERR, width=26, height=26, radius=9, icon_size=11.5,
-            text_label="Clear", text_width=38, text_mode=txt_mode, text_font=("Segoe UI", 8),
-        )
-        self._clear_chat_btn.pack(side="right", padx=(1, 4))
 
         tk.Frame(self._container, bg=BORDER_SUBTLE, height=1).pack(side="top", fill="x")
 
@@ -3281,6 +3315,13 @@ class TaskbarWidget:
                 self._title_skeleton.itemconfigure(self._status_skel_bar, fill=BG_CARD_HOVER)
             except Exception:
                 pass
+        if hasattr(self, "_nav_skeleton"):
+            try:
+                self._nav_skeleton.configure(bg=BG_HEADER)
+                for sid in self._nav_skel_ids:
+                    self._nav_skeleton.itemconfigure(sid, fill=BG_CARD)
+            except Exception:
+                pass
         if hasattr(self, "_transition_canvas"):
             try:
                 self._transition_canvas.configure(bg=BG_PANEL)
@@ -3417,13 +3458,20 @@ class TaskbarWidget:
             pass
 
     def _show_title_skeleton(self, shimmer: float = 0.0) -> None:
-        """Replace both the header tab title and Idle/Working pill with clean pulsing skeleton boxes."""
+        """Replace header title, status pill, and right nav icons with pulsing rounded skeleton boxes."""
         self._title_skeleton_active = True
         try:
             self._title_lbl.pack_forget()
             self._status_pill.pack_forget()
+            if self._nav_bar.winfo_manager():
+                for btn in self._all_nav_btns:
+                    btn._hovered = False
+                    btn.itemconfigure(btn._bg_id, fill=btn._fill)
+                    btn._redraw_icon()
+                self._nav_bar.pack_forget()
+
             show_status = not bool(getattr(self.config, "use_text_labels", False))
-            self._title_skeleton.configure(width=self._header_skel_w if show_status else 64, bg=BG_HEADER)
+            self._title_skeleton.configure(width=self._header_skel_w if show_status else 62, bg=BG_HEADER)
             bg_col = _lerp_hex(BG_CARD, BG_CARD_HOVER, shimmer * 0.65)
             bar_col = _lerp_hex(BG_CARD_HOVER, BORDER_SUBTLE, 0.35 + shimmer * 0.45)
             self._title_skeleton.itemconfigure(self._title_skel_bg, fill=bg_col)
@@ -3434,6 +3482,12 @@ class TaskbarWidget:
             self._title_skeleton.itemconfigure(self._status_skel_bar, fill=bar_col, state=st_state)
             if not self._title_skeleton.winfo_ismapped():
                 self._title_skeleton.pack(side="left")
+
+            self._nav_skeleton.configure(bg=BG_HEADER)
+            for sid in self._nav_skel_ids:
+                self._nav_skeleton.itemconfigure(sid, fill=bg_col)
+            if not self._nav_skeleton.winfo_ismapped():
+                self._nav_skeleton.pack(side="right")
         except Exception:
             pass
 
@@ -3443,10 +3497,13 @@ class TaskbarWidget:
         fg_color: Optional[str] = None,
         status_fade: float = 1.0,
     ) -> None:
-        """Restore the crisp tab title label and status pill in the header."""
+        """Restore the crisp tab title label, status pill, and right nav icons in the header."""
         self._title_skeleton_active = False
         try:
             self._title_skeleton.pack_forget()
+            self._nav_skeleton.pack_forget()
+            if not self._nav_bar.winfo_manager():
+                self._nav_bar.pack(side="right")
             self._title_lbl.configure(
                 text=self._VIEW_TITLES.get(view_name, "Vector"),
                 fg=fg_color if fg_color is not None else TEXT_MAIN,
@@ -3455,11 +3512,12 @@ class TaskbarWidget:
                 self._title_lbl.pack(side="left")
             if not bool(getattr(self.config, "use_text_labels", False)):
                 if not self._status_pill.winfo_manager():
-                    self._status_pill.pack(side="left", padx=(6, 0))
+                    self._status_pill.pack(side="left", padx=(5, 0))
                 dot_fg, txt_fg = self._get_status_pill_colors()
                 u = max(0.0, min(1.0, float(status_fade)))
                 self._status_dot_lbl.configure(fg=_lerp_hex(BG_CARD, dot_fg, u))
                 self._status_text_lbl.configure(fg=_lerp_hex(BG_CARD, txt_fg, u))
+            self._update_nav_tabs()
         except Exception:
             pass
 

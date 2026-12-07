@@ -1,4 +1,4 @@
-# Vector — Local Desktop AI Agent (`v0.15.3`)
+# Vector — Local Desktop AI Agent (`v0.15.4`)
 
 A lightweight Windows desktop AI assistant built in **pure Python 3** (zero third-party pip dependencies) with native Win32/GDI/GDI+ `ctypes`, a floating taskbar dock & chat UI, a natural ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -260,14 +260,15 @@ Anyone can add custom slash commands or natural-language triggers to Vector by d
 
 ## Latest Updates (Last 3 Releases)
 
+### `v0.15.4` — Skeleton Header Nav Icons, Unclipped Small Header & Browser Tab Click Fix
+* **Improved**: Wrapped all 7 right-side header navigation icons (`Clear`, `Chat`, `Browser`, `Clipboard`, `Reminders`, `Settings`, `Quit`) into a dedicated `_nav_bar` that cleanly swaps to 7 pulsing rounded skeleton boxes (`_nav_skeleton`) during tab switches and popup resizes — eliminating ugly moving icons and accidental mid-transition clicks onto the adjacent Clipboard tab.
+* **Fixed**: Packed `_right_h` first with compact `24×24px` buttons so the Clear Chat button is never compressed or cut off on the sides on **Small (`392px`)** popups at any DPI scaling.
+
 ### `v0.15.3` — DPI-Measured Status Pill Width (No Side Clipping)
 * **Fixed**: Dynamically measured `"● Working"` at live Windows DPI via `tkinter.font.Font.measure()` (with generous horizontal & vertical padding, matching the header skeleton pill) so switching from `● Idle` to `● Working` never clips on either side while still keeping the Clear Chat button fixed in place.
 
 ### `v0.15.2` — Skeleton Status Pill During Transitions & Resizes
 * **Fixed**: Replaced the header `● Idle`/`● Working` pill with a matching rounded skeleton pill alongside the title skeleton during tab switches and popup resizes (and guarded live theme/RGB ticks from repacking it mid-transition), then faded both the title and status pill cleanly back in once settled — eliminating status pill disappearing/glitching.
-
-### `v0.15.1` — Zero-Jitter Popup Resizing (Fade Out → Smooth Resize → Fade In)
-* **Improved**: When resizing the popup (**Small / Medium / Big**) or switching tabs, the active tab now fades out into a clean empty solid panel before the window glides at 60fps with zero button/text reflow jitter, then reveals cleanly at the exact final dimensions (preserving scroll position in Settings).
 
 ---
 
