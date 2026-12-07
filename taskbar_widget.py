@@ -3424,6 +3424,8 @@ class TaskbarWidget:
                 text_main=TEXT_MAIN,
                 text_muted=TEXT_MUTED,
                 accent=accent,
+                accent_light=accent_light,
+                btn_fg=btn_fg,
             )
 
         # Compact header status pill in text mode so all text tabs fit cleanly

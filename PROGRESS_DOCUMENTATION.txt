@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.5 | Updated: 2026-12-07
+                   Current Version: v0.15.6 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -567,6 +567,17 @@ overlay, and local Ollama LLM integration.
   - Added IconButton.set_fade() and extended _fade_header_elements() plus
     skeleton opacity breathing so header title, status pill (bg+dot+text),
     skeleton boxes, and all 7 nav icons fade smoothly in sync with the body.
+
+
+[v0.15.6 — 2026-12-07] Browser Theme Color Sync (Start Page, Logo & Toolbar)
+  Improved:
+  - Parameterized Vector Browser Start Page HTML (_build_start_page_html in
+    browser_app.py) with live CSS variables (--bg, --card, --border, --text,
+    --muted, --accent, --accent2, --btn-fg, --badge-bg, --glow) and themed SVG
+    cursor logo fills matching the user's color theme & Light/Dark mode.
+  - Added live WebView2 CSS/SVG injection (_inject_start_page_theme_live via
+    ExecuteScript) and accent hover highlights on Browser toolbar buttons,
+    wired from TaskbarWidget._apply_theme_to_ui().
 
 
 6. VERIFICATION STATUS

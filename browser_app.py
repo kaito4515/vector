@@ -23,32 +23,64 @@ PROFILE_DIR = APP_DIR / ".vector_browser_profile"
 EXTERNAL_PROFILE_DIR = APP_DIR / ".vector_browser_external"
 START_PAGE_PATH = PROFILE_DIR / "vector_start.html"
 
-_START_PAGE_HTML = """<!DOCTYPE html>
+def _hex_to_rgb_tuple(hx: str, default: Tuple[int, int, int] = (56, 189, 248)) -> Tuple[int, int, int]:
+    s = (hx or "").strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+        except Exception:
+            pass
+    return default
+
+
+def _build_start_page_html(
+    bg_panel: str = "#0D1117",
+    bg_card: str = "#161B22",
+    border: str = "#21262D",
+    text_main: str = "#F0F6FC",
+    text_muted: str = "#8B949E",
+    accent: str = "#38BDF8",
+    accent_light: str = "#BAE6FD",
+    btn_fg: str = "#082F49",
+) -> str:
+    ar, ag, ab = _hex_to_rgb_tuple(accent)
+    br, bg_g, bb = _hex_to_rgb_tuple(bg_panel, (13, 17, 23))
+    is_light = (0.299 * br + 0.587 * bg_g + 0.114 * bb) > 140
+    glow_alpha = 0.14 if is_light else 0.16
+    logo_bg = bg_card if is_light else "#0B0F17"
+    shadow_a = 0.12 if is_light else 0.40
+    return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Vector Browser</title>
 <style>
-  :root {
-    --bg: #0D1117;
-    --card: #161B22;
-    --border: #21262D;
-    --text: #F0F6FC;
-    --muted: #8B949E;
-    --accent: #38BDF8;
-    --accent2: #BAE6FD;
-  }
-  * { box-sizing: border-box; }
-  html, body {
+  :root {{
+    --bg: {bg_panel};
+    --card: {bg_card};
+    --border: {border};
+    --text: {text_main};
+    --muted: {text_muted};
+    --accent: {accent};
+    --accent2: {accent_light};
+    --btn-fg: {btn_fg};
+    --badge-bg: rgba({ar}, {ag}, {ab}, 0.14);
+    --badge-border: rgba({ar}, {ag}, {ab}, 0.30);
+    --glow: rgba({ar}, {ag}, {ab}, {glow_alpha});
+    --logo-bg: {logo_bg};
+    --shadow: rgba(0, 0, 0, {shadow_a});
+  }}
+  * {{ box-sizing: border-box; }}
+  html, body {{
     margin: 0;
     padding: 0;
     width: 100%;
     overflow-x: hidden;
-  }
-  body {
+  }}
+  body {{
     min-height: 100vh;
-    background: radial-gradient(circle at 50% 15%, #111b2b 0%, var(--bg) 65%);
+    background: radial-gradient(circle at 50% 15%, var(--glow) 0%, var(--bg) 65%);
     color: var(--text);
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     display: flex;
@@ -56,42 +88,42 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     align-items: center;
     justify-content: center;
     padding: 18px 14px;
-  }
-  .brand {
+  }}
+  .brand {{
     display: flex;
     align-items: center;
     gap: 10px;
     margin-bottom: 16px;
-  }
-  .logo {
+  }}
+  .logo {{
     width: 34px;
     height: 34px;
     border-radius: 10px;
-    background: #0B0F17;
+    background: var(--logo-bg);
     border: 1px solid var(--border);
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    box-shadow: 0 6px 18px var(--shadow);
     flex-shrink: 0;
-  }
-  h1 {
+  }}
+  h1 {{
     margin: 0;
     font-size: 20px;
     font-weight: 700;
     letter-spacing: -0.02em;
-  }
-  .badge {
+  }}
+  .badge {{
     font-size: 10px;
     color: var(--accent);
-    background: rgba(56, 189, 248, 0.12);
-    border: 1px solid rgba(56, 189, 248, 0.25);
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
     padding: 2px 7px;
     border-radius: 999px;
     margin-left: 5px;
     vertical-align: middle;
-  }
-  form {
+  }}
+  form {{
     width: 100%;
     max-width: 520px;
     display: flex;
@@ -100,12 +132,12 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 6px 8px 6px 12px;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-  }
-  form:focus-within {
+    box-shadow: 0 8px 24px var(--shadow);
+  }}
+  form:focus-within {{
     border-color: var(--accent);
-  }
-  input {
+  }}
+  input {{
     flex: 1;
     min-width: 0;
     background: transparent;
@@ -113,10 +145,10 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     outline: none;
     color: var(--text);
     font-size: 13px;
-  }
-  button {
+  }}
+  button {{
     background: var(--accent);
-    color: #082F49;
+    color: var(--btn-fg);
     border: none;
     border-radius: 8px;
     padding: 7px 14px;
@@ -124,20 +156,20 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     font-size: 12px;
     cursor: pointer;
     flex-shrink: 0;
-  }
-  button:hover { opacity: 0.92; }
-  .links {
+  }}
+  button:hover {{ opacity: 0.92; }}
+  .links {{
     margin-top: 16px;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     width: 100%;
     max-width: 520px;
-  }
-  @media (min-width: 560px) {
-    .links { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  }
-  .tile {
+  }}
+  @media (min-width: 560px) {{
+    .links {{ grid-template-columns: repeat(4, minmax(0, 1fr)); }}
+  }}
+  .tile {{
     text-decoration: none;
     color: var(--text);
     background: var(--card);
@@ -151,26 +183,26 @@ _START_PAGE_HTML = """<!DOCTYPE html>
     text-overflow: ellipsis;
     white-space: nowrap;
     transition: border-color 0.15s, transform 0.15s;
-  }
-  .tile:hover {
+  }}
+  .tile:hover {{
     border-color: var(--accent);
     transform: translateY(-2px);
-  }
-  .sub {
+  }}
+  .sub {{
     margin-top: 16px;
     color: var(--muted);
     font-size: 11px;
     text-align: center;
     line-height: 1.4;
-  }
+  }}
 </style>
 </head>
 <body>
   <div class="brand">
     <div class="logo">
       <svg width="24" height="24" viewBox="0 0 22 24" fill="none">
-        <path d="M2 2 C2.2 6 3 16 4 21 C6.5 21.5 9.5 17.8 12.2 16.4 C15.8 15.8 19.6 15.2 20.6 13.6 C19.5 11.2 12 6 4.4 2.2 Z" fill="#38BDF8"/>
-        <path d="M4.2 4.6 C4.6 10 5.4 15.5 6.8 14.5 C8.2 11.5 12.2 10.8 8.8 7.2 Z" fill="#BAE6FD"/>
+        <path id="logoBody" d="M2 2 C2.2 6 3 16 4 21 C6.5 21.5 9.5 17.8 12.2 16.4 C15.8 15.8 19.6 15.2 20.6 13.6 C19.5 11.2 12 6 4.4 2.2 Z" fill="{accent}"/>
+        <path id="logoSheen" d="M4.2 4.6 C4.6 10 5.4 15.5 6.8 14.5 C8.2 11.5 12.2 10.8 8.8 7.2 Z" fill="{accent_light}"/>
       </svg>
     </div>
     <h1>Vector Browser <span class="badge">Chromium</span></h1>
@@ -191,22 +223,34 @@ _START_PAGE_HTML = """<!DOCTYPE html>
   </div>
   <div class="sub">Vector isolated Chromium profile • Tip: Use <code>/browse &lt;url&gt;</code> or <code>/speedtest</code> in Vector chat</div>
 <script>
-  document.getElementById('searchForm').addEventListener('submit', function(e) {
+  document.getElementById('searchForm').addEventListener('submit', function(e) {{
     e.preventDefault();
     var v = document.getElementById('q').value.trim();
     if (!v) return;
-    if (/^https?:\\/\\//i.test(v)) {
+    if (/^https?:\\/\\//i.test(v)) {{
       window.location.href = v;
-    } else if (/^[a-z0-9-]+(\\.[a-z0-9-]+)+(\\S*)$/i.test(v) && v.indexOf(' ') === -1) {
+    }} else if (/^[a-z0-9-]+(\\.[a-z0-9-]+)+(\\S*)$/i.test(v) && v.indexOf(' ') === -1) {{
       window.location.href = 'https://' + v;
-    } else {
+    }} else {{
       window.location.href = 'https://www.google.com/search?q=' + encodeURIComponent(v);
-    }
-  });
+    }}
+  }});
 </script>
 </body>
 </html>
 """
+
+
+_CURRENT_THEME: dict[str, str] = {
+    "bg_panel": "#0D1117",
+    "bg_card": "#161B22",
+    "border": "#21262D",
+    "text_main": "#F0F6FC",
+    "text_muted": "#8B949E",
+    "accent": "#38BDF8",
+    "accent_light": "#BAE6FD",
+    "btn_fg": "#082F49",
+}
 
 
 def find_chromium_binary() -> Tuple[Optional[str], str]:
@@ -244,7 +288,8 @@ def find_chromium_binary() -> Tuple[Optional[str], str]:
 
 def _ensure_start_page() -> Path:
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    START_PAGE_PATH.write_text(_START_PAGE_HTML, encoding="utf-8")
+    html = _build_start_page_html(**_CURRENT_THEME)
+    START_PAGE_PATH.write_text(html, encoding="utf-8")
     return START_PAGE_PATH
 
 
@@ -422,6 +467,8 @@ class EmbeddedChromiumView(tk.Frame):
             )
             b.pack(side=side, padx=padx)
             b.bind("<Button-1>", lambda _e: cmd())
+            b.bind("<Enter>", lambda _e, btn=b: btn.configure(fg=self._accent))
+            b.bind("<Leave>", lambda _e, btn=b: btn.configure(fg=self._text_main))
             self._nav_btns.append(b)
             return b
 
@@ -479,6 +526,8 @@ class EmbeddedChromiumView(tk.Frame):
         text_main: str,
         text_muted: str,
         accent: str,
+        accent_light: str = "#BAE6FD",
+        btn_fg: str = "#082F49",
     ) -> None:
         self._bg_panel = bg_panel
         self._bg_card = bg_card
@@ -486,6 +535,26 @@ class EmbeddedChromiumView(tk.Frame):
         self._text_main = text_main
         self._text_muted = text_muted
         self._accent = accent
+        self._accent_light = accent_light
+        self._btn_fg = btn_fg
+
+        _CURRENT_THEME.update(
+            {
+                "bg_panel": bg_panel,
+                "bg_card": bg_card,
+                "border": border,
+                "text_main": text_main,
+                "text_muted": text_muted,
+                "accent": accent,
+                "accent_light": accent_light,
+                "btn_fg": btn_fg,
+            }
+        )
+        try:
+            _ensure_start_page()
+        except Exception:
+            pass
+
         try:
             self.configure(bg=bg_panel)
             self._toolbar.configure(bg=bg_panel)
@@ -501,6 +570,44 @@ class EmbeddedChromiumView(tk.Frame):
             )
             for b in self._nav_btns:
                 b.configure(bg=bg_card, fg=text_main)
+        except Exception:
+            pass
+
+        # Live-sync CSS variables & SVG logo colors on the Start Page without reloading!
+        if self._ready and self._wv_ptr and self._current_url.startswith("file:///"):
+            self._inject_start_page_theme_live()
+
+    def _inject_start_page_theme_live(self) -> None:
+        try:
+            ar, ag, ab = _hex_to_rgb_tuple(self._accent)
+            br, bg_g, bb = _hex_to_rgb_tuple(self._bg_panel, (13, 17, 23))
+            is_light = (0.299 * br + 0.587 * bg_g + 0.114 * bb) > 140
+            glow_a = 0.14 if is_light else 0.16
+            logo_bg = self._bg_card if is_light else "#0B0F17"
+            shadow_a = 0.12 if is_light else 0.40
+            js = (
+                "(function(){var r=document.documentElement.style;"
+                f"r.setProperty('--bg','{self._bg_panel}');"
+                f"r.setProperty('--card','{self._bg_card}');"
+                f"r.setProperty('--border','{self._border}');"
+                f"r.setProperty('--text','{self._text_main}');"
+                f"r.setProperty('--muted','{self._text_muted}');"
+                f"r.setProperty('--accent','{self._accent}');"
+                f"r.setProperty('--accent2','{getattr(self, '_accent_light', self._accent)}');"
+                f"r.setProperty('--btn-fg','{getattr(self, '_btn_fg', '#082F49')}');"
+                f"r.setProperty('--badge-bg','rgba({ar},{ag},{ab},0.14)');"
+                f"r.setProperty('--badge-border','rgba({ar},{ag},{ab},0.30)');"
+                f"r.setProperty('--glow','rgba({ar},{ag},{ab},{glow_a})');"
+                f"r.setProperty('--logo-bg','{logo_bg}');"
+                f"r.setProperty('--shadow','rgba(0,0,0,{shadow_a})');"
+                f"var b=document.getElementById('logoBody');if(b)b.setAttribute('fill','{self._accent}');"
+                f"var s=document.getElementById('logoSheen');if(s)s.setAttribute('fill','{getattr(self, '_accent_light', self._accent)}');"
+                "})();"
+            )
+            exec_script = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.LPCWSTR, ctypes.c_void_p)(
+                self._wv_vtbl()[29]
+            )
+            exec_script(self._wv_ptr, js, None)
         except Exception:
             pass
 
