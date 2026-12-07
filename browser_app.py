@@ -77,10 +77,13 @@ def _build_start_page_html(
     margin: 0;
     padding: 0;
     width: 100%;
-    overflow-x: hidden;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--bg);
   }}
   body {{
-    min-height: 100vh;
+    height: 100vh;
     background: radial-gradient(circle at 50% 15%, var(--glow) 0%, var(--bg) 65%);
     color: var(--text);
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;

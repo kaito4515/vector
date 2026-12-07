@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.8 | Updated: 2026-12-07
+                   Current Version: v0.15.9 | Updated: 2026-12-07
 ================================================================================
 
 1. OVERVIEW
@@ -622,4 +622,14 @@ v0.15.8 (2026-12-07) — Ambient Glow Hide Fix & Stronger Browser-Matched Intens
   visual strength of the Vector Browser start page.
 - Expanded `test_ambient_glow_setting_and_browser_html_sync` in
   `test_animations.py` to assert the glow hides when `close_menu()` runs
+  (49/49 unit tests passing).
+
+
+v0.15.9 (2026-12-07) — Unscrollable Browser Start Page (No White Overscroll)
+--------------------------------------------------------------------------------
+- Locked `html, body` on the Vector Browser Start Page (`browser_app.py`) to
+  `height: 100%`, `overflow: hidden`, `overscroll-behavior: none`, and
+  `background: var(--bg)` so scrolling up/down never scrolls or exposes a white
+  Chromium overscroll background.
+- Added CSS assertions in `test_ambient_glow_setting_and_browser_html_sync`
   (49/49 unit tests passing).

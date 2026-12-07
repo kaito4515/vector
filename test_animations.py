@@ -311,6 +311,9 @@ class AnimationTests(unittest.TestCase):
         html_off = _build_start_page_html(accent="#38BDF8", ambient_glow=False)
         self.assertIn("rgba(56, 189, 248, 0.16)", html_on)
         self.assertIn("rgba(56, 189, 248, 0.0)", html_off)
+        self.assertIn("overflow: hidden;", html_on)
+        self.assertIn("overscroll-behavior: none;", html_on)
+        self.assertIn("background: var(--bg);", html_on)
 
         self._pump_ms(320)
         self.widget.open_menu(pin=True)
