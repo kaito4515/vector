@@ -66,10 +66,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
     GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
     PostThreadMessageW, SetCursorPos, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HWND_TOPMOST,
-    LWA_ALPHA, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    WM_HOTKEY, WM_QUIT, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    SetWindowLongW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, GWL_STYLE,
+    HWND_TOPMOST, LWA_ALPHA, MSG, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_HOTKEY, WM_QUIT, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CF_UNICODETEXT: u32 = 13;
@@ -114,6 +115,7 @@ pub fn get_work_area() -> (i32, i32, i32, i32) {
     }
 }
 
+#[allow(dead_code)]
 pub fn get_taskbar_rect() -> (i32, i32, i32, i32) {
     unsafe {
         let class = to_wide("Shell_TrayWnd");
@@ -149,9 +151,24 @@ pub fn set_cursor_pos(x: i32, y: i32) {
 pub fn make_window_toolwindow(hwnd_raw: isize) {
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
-        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-        let new_style = (style | WS_EX_TOOLWINDOW.0 as i32) & !(0x00040000_i32); // clear WS_EX_APPWINDOW
-        SetWindowLongW(hwnd, GWL_EXSTYLE, new_style);
+        // Strip any overlapped frame/caption so exact compact sizes (e.g. 26px dock) are respected by Win32
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let vis = style & (0x10000000_i32); // preserve WS_VISIBLE if already set
+        let popup_style = (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS).0 as i32 | vis;
+        SetWindowLongW(hwnd, GWL_STYLE, popup_style);
+
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex | WS_EX_TOOLWINDOW.0 as i32) & !(0x00040000_i32); // clear WS_EX_APPWINDOW
+        SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
 }
 

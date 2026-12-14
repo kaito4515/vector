@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v1.0.1 | Updated: 2026-12-14
+                   Current Version: v1.0.2 | Updated: 2026-12-14
 ================================================================================
 
 1. OVERVIEW
@@ -763,3 +763,19 @@ v1.0.1 (2026-12-14) — Self-Contained Single-File `vector.exe` (No External DLL
   runtime unit test `embedded_webview2_loader_works_without_external_dll`
   (16/16 Rust unit tests passing, zero compiler warnings).
 - Published standalone `vector.exe` directly as a GitHub Release asset on `v1.0.1`.
+
+
+v1.0.2 (2026-12-14) — Bottom-Right Dock Anchor & Compact Widget Sizing
+--------------------------------------------------------------------------------
+- Fixed dock spawning on the middle-left on vertical left-side Windows taskbars
+  by anchoring `compute_dock_pos()` to the bottom-right corner of the desktop
+  work area (`SPI_GETWORKAREA`), automatically clearing bottom, right, left, or
+  top taskbars.
+- Switched dock and popup windows to explicit `WS_POPUP | WS_CLIPCHILDREN |
+  WS_CLIPSIBLINGS` in `win32::make_window_toolwindow()` so Win32 never inflates
+  the compact `88x26` dock pill height or adds phantom frame offsets.
+- Tightened `POPUP_SIZE_PRESETS` (Small `356x440`, Medium `420x500`, Big
+  `490x570`) and clamped popup height cleanly above the dock so the chat
+  composer is never clipped on 125%-150% DPI screens.
+- Verified 16/16 Rust unit tests passing with zero warnings and uploaded the
+  updated standalone `vector.exe` to GitHub Release `v1.0.2`.

@@ -42,8 +42,8 @@ const DOCK_HTML: &str = include_str!("../ui/dock.html");
 const POPUP_HTML: &str = include_str!("../ui/popup.html");
 const START_PAGE_HTML: &str = include_str!("../ui/start_page.html");
 
-const DOCK_W: i32 = 118;
-const DOCK_H: i32 = 34;
+const DOCK_W: i32 = 88;
+const DOCK_H: i32 = 26;
 
 #[derive(Debug)]
 enum AppEvent {
@@ -139,12 +139,15 @@ fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
 }
 
 fn compute_dock_pos(scale: f64) -> (i32, i32, i32, i32) {
-    let (tl, tt, tr, tb) = win32::get_taskbar_rect();
+    // Always anchor cleanly in the bottom-right corner of the desktop work area
+    // (automatically clears bottom, right, left, or top Windows taskbars!).
+    let (wl, wt, wr, wb) = win32::get_work_area();
     let dw = (DOCK_W as f64 * scale).round() as i32;
     let dh = (DOCK_H as f64 * scale).round() as i32;
-    let tb_h = (tb - tt).max(dh);
-    let x = (tr - dw - (190.0 * scale).round() as i32).max(tl + 8);
-    let y = tt + (tb_h - dh) / 2;
+    let margin_x = (12.0 * scale).round() as i32;
+    let margin_y = (10.0 * scale).round() as i32;
+    let x = (wr - dw - margin_x).max(wl + 8);
+    let y = (wb - dh - margin_y).max(wt + 8);
     (x, y, dw, dh)
 }
 
@@ -156,12 +159,19 @@ fn compute_popup_rect(cfg: &AgentConfig, tab: &str, scale: f64) -> (i32, i32, i3
         preset.width
     };
     let log_h = preset.height;
-    let pw = (log_w as f64 * scale).round() as i32;
-    let ph = (log_h as f64 * scale).round() as i32;
     let (wl, wt, wr, wb) = win32::get_work_area();
-    let (dx, _, dw, _) = compute_dock_pos(scale);
-    let x = (dx + dw - pw).clamp(wl + 8, (wr - pw - 8).max(wl + 8));
-    let y = (wb - ph - (10.0 * scale).round() as i32).max(wt + 8);
+    let (dx, dy, dw, _) = compute_dock_pos(scale);
+    let gap = (8.0 * scale).round() as i32;
+    let margin = (10.0 * scale).round() as i32;
+
+    let max_w = (wr - wl - margin * 2).max(260);
+    let max_h = (dy - wt - gap - margin).max(260);
+    let pw = ((log_w as f64 * scale).round() as i32).min(max_w);
+    let ph = ((log_h as f64 * scale).round() as i32).min(max_h);
+
+    let x = (dx + dw - pw).clamp(wl + margin, (wr - pw - margin).max(wl + margin));
+    let y = (dy - ph - gap).max(wt + margin);
+    let _ = wb;
     (x, y, pw, ph)
 }
 
@@ -251,8 +261,7 @@ fn main() {
     win32::apply_win11_rounded_corners(dock_hwnd, Some(init_cfg.get_palette().rgb));
     let scale = dock_win.scale_factor();
     let (dx, dy, dw, dh) = compute_dock_pos(scale);
-    dock_win.set_outer_position(PhysicalPosition::new(dx, dy));
-    dock_win.set_inner_size(PhysicalSize::new(dw as u32, dh as u32));
+    win32::set_window_bounds_topmost(dock_hwnd, dx, dy, dw, dh);
 
     // 2. Main Popup Window (starts hidden)
     let (px, py, pw, ph) = compute_popup_rect(&init_cfg, "chat", scale);
@@ -582,13 +591,17 @@ fn main() {
                 }
                 AppEvent::TimerTick => {
                     let cfg = config.lock().unwrap().clone();
-                    // Keep dock anchored to taskbar & topmost
+                    // Keep dock anchored in bottom-right corner & exact compact size
                     let s = dock_win.scale_factor();
                     let (nx, ny, nw, nh) = compute_dock_pos(s);
+                    let cur_sz = dock_win.outer_size();
                     if let Ok(cur) = dock_win.outer_position() {
-                        if (cur.x - nx).abs() > 2 || (cur.y - ny).abs() > 2 {
-                            dock_win.set_outer_position(PhysicalPosition::new(nx, ny));
-                            dock_win.set_inner_size(PhysicalSize::new(nw as u32, nh as u32));
+                        if (cur.x - nx).abs() > 2
+                            || (cur.y - ny).abs() > 2
+                            || (cur_sz.width as i32 - nw).abs() > 2
+                            || (cur_sz.height as i32 - nh).abs() > 2
+                        {
+                            win32::set_window_bounds_topmost(dock_hwnd, nx, ny, nw, nh);
                         }
                     }
                     win32::keep_window_topmost(dock_hwnd);

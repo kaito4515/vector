@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const APP_VERSION: &str = "1.0.1";
+pub const APP_VERSION: &str = "1.0.2";
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -24,25 +24,25 @@ pub const POPUP_SIZE_PRESETS: &[PopupSizePreset] = &[
         key: "small",
         label: "Small",
         subtitle: "Compact (Default)",
-        width: 392,
-        browser_width: 480,
-        height: 510,
+        width: 356,
+        browser_width: 440,
+        height: 440,
     },
     PopupSizePreset {
         key: "medium",
         label: "Medium",
         subtitle: "Balanced",
-        width: 460,
-        browser_width: 580,
-        height: 585,
+        width: 420,
+        browser_width: 520,
+        height: 500,
     },
     PopupSizePreset {
         key: "big",
         label: "Big",
         subtitle: "Spacious",
-        width: 540,
-        browser_width: 700,
-        height: 670,
+        width: 490,
+        browser_width: 640,
+        height: 570,
     },
 ];
 

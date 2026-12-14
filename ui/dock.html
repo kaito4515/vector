@@ -22,19 +22,19 @@
   }
   .dock {
     width: 100%; height: 100%;
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    padding: 0 12px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 0 9px; cursor: pointer;
     background: var(--bg);
     border: 1px solid var(--border);
     transition: background 140ms ease, border-color 140ms ease;
   }
   .dock:hover { background: var(--bg-hover); border-color: var(--accent); }
-  .logo { width: 18px; height: 18px; flex-shrink: 0; }
-  .label { font-size: 13px; font-weight: 700; letter-spacing: 0.2px; }
+  .logo { width: 13px; height: 13px; flex-shrink: 0; }
+  .label { font-size: 11.5px; font-weight: 700; letter-spacing: 0.2px; }
   .dot {
-    width: 7px; height: 7px; border-radius: 50%;
+    width: 6px; height: 6px; border-radius: 50%;
     background: var(--dot);
-    box-shadow: 0 0 8px var(--dot);
+    box-shadow: 0 0 6px var(--dot);
     transition: background 180ms ease;
   }
   .dot.working { animation: pulse 1s infinite ease-in-out; }
