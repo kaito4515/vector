@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v0.15.12 | Updated: 2026-12-07
+                   Current Version: v1.0.0 | Updated: 2026-12-14
 ================================================================================
 
 1. OVERVIEW
@@ -720,3 +720,31 @@ v0.15.12 (2026-12-07) — Remove Ambient Gradient Overlay Layer
   CSS radial accent glow (`browser_app.py`).
 - Updated `test_animations.py` (`test_browser_start_page_unscrollable_and_clean`;
   55/55 unit tests passing).
+
+
+v1.0.0 (2026-12-14) — Full Native Rust + WebView2 Rewrite
+--------------------------------------------------------------------------------
+- Archived the complete Python v0.15.12 codebase on the `python-legacy` branch
+  on GitHub before replacing `main` with the native Rust rewrite.
+- Rewrote all 14 core modules in idiomatic Rust (`src/main.rs`, `src/config.rs`,
+  `src/store.rs`, `src/win32.rs`, `src/cursor_overlay.rs`, `src/toast.rs`,
+  `src/llm.rs`, `src/web_scraper.rs`, `src/media.rs`, `src/plugins.rs`,
+  `src/speedtest.rs`, `src/updater.rs`, `src/brain.rs`, `src/runner.rs`) using
+  `tao`, `wry` (Windows WebView2), official Microsoft `windows` crate bindings,
+  and Windows SChannel native TLS (`reqwest` `native-tls`).
+- Built 3 embedded WebView2 HTML/CSS/JS views (`ui/dock.html`, `ui/popup.html`,
+  `ui/start_page.html`) compiled directly into `vector.exe` via `include_str!()`
+  with Dark/Light mode, 8 accent presets + custom hex + RGB mode, Markdown chat
+  bubbles with 1-click Copy, `/` slash autocomplete, Clipboard, Reminders,
+  isolated native child WebView2 Browser tab, and full Settings panel.
+- Migrated custom drop-in plugins to sandboxed Rhai scripts (`plugins/*.rhai`)
+  with hot-reload (`/reload`), operation/depth safety limits, API-key isolation,
+  and example `plugins/quick_tools.rhai` (`/flip`, `/roll`).
+- Maintained full security hardening (SSRF/CGNAT/DNS/redirect guards, LLM
+  cross-origin redirect & credential redaction, strict LLM action allowlist,
+  NTFS `create_file` bypass protection, confined folder operations, ZIP
+  traversal/bomb protection, password-manager clipboard exclusion) and 100%
+  backward compatibility with existing `config.json` and local JSON data stores.
+- Added `build.ps1` supporting both MSVC and self-contained LLVM-GNU Rust builds
+  without Visual Studio; verified 15/15 Rust unit tests passing with zero
+  compiler warnings and built optimized release `vector.exe`.

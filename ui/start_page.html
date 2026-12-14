@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vector Browser</title>
+<style>
+  :root {
+    --bg: #0D1117;
+    --card: #161B22;
+    --border: #21262D;
+    --text: #F0F6FC;
+    --muted: #8B949E;
+    --accent: #38BDF8;
+    --accent-light: #BAE6FD;
+    --btn-fg: #082F49;
+    --glow: rgba(56, 189, 248, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; overflow: hidden; overscroll-behavior: none;
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  body {
+    height: 100vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 24px;
+    background: radial-gradient(circle at 50% 18%, var(--glow) 0%, var(--bg) 62%);
+  }
+  .wrap { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand svg { width: 32px; height: 32px; filter: drop-shadow(0 4px 14px var(--glow)); }
+  .brand h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+  .search-form { width: 100%; display: flex; gap: 8px; }
+  .search-input {
+    flex: 1; padding: 11px 14px; border-radius: 12px;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    font-size: 13px; outline: none; transition: border-color 140ms ease;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .search-btn {
+    padding: 0 16px; border-radius: 12px; border: none; cursor: pointer;
+    background: var(--accent); color: var(--btn-fg); font-weight: 700; font-size: 13px;
+  }
+  .tiles { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile {
+    text-decoration: none; color: var(--text); background: var(--card);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 8px; text-align: center; font-size: 12px; font-weight: 600;
+    transition: border-color 140ms ease, transform 140ms ease;
+  }
+  .tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .sub { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none">
+        <path d="M5 3.5L19.5 11.2L12.6 13.4L10.2 20.5L5 3.5Z" fill="var(--accent)" stroke="var(--accent-light)" stroke-width="1.3" stroke-linejoin="round"/>
+      </svg>
+      <h1>Vector Browser</h1>
+    </div>
+    <form class="search-form" id="f">
+      <input class="search-input" id="q" placeholder="Search Google or enter URL..." autocomplete="off" autofocus />
+      <button class="search-btn" type="submit">Go</button>
+    </form>
+    <div class="tiles">
+      <a class="tile" href="https://www.google.com">Google</a>
+      <a class="tile" href="https://www.youtube.com">YouTube</a>
+      <a class="tile" href="https://github.com">GitHub</a>
+      <a class="tile" href="https://www.reddit.com">Reddit</a>
+      <a class="tile" href="https://en.wikipedia.org">Wikipedia</a>
+      <a class="tile" href="https://chatgpt.com">ChatGPT</a>
+    </div>
+    <div class="sub">Powered by Native Rust + WebView2</div>
+  </div>
+<script>
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const val = document.getElementById('q').value.trim();
+    if (!val) return;
+    if (/^https?:\/\//i.test(val)) location.href = val;
+    else if (!val.includes(' ') && val.includes('.')) location.href = 'https://' + val;
+    else location.href = 'https://www.google.com/search?q=' + encodeURIComponent(val);
+  });
+</script>
+</body>
+</html>

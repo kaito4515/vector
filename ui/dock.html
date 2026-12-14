@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vector Dock</title>
+<style>
+  :root {
+    --bg: #0D1117;
+    --bg-hover: #161B22;
+    --border: #21262D;
+    --text: #F0F6FC;
+    --accent: #38BDF8;
+    --accent-light: #BAE6FD;
+    --dot: #22C55E;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .dock {
+    width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 0 12px; cursor: pointer;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    transition: background 140ms ease, border-color 140ms ease;
+  }
+  .dock:hover { background: var(--bg-hover); border-color: var(--accent); }
+  .logo { width: 18px; height: 18px; flex-shrink: 0; }
+  .label { font-size: 13px; font-weight: 700; letter-spacing: 0.2px; }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--dot);
+    box-shadow: 0 0 8px var(--dot);
+    transition: background 180ms ease;
+  }
+  .dot.working { animation: pulse 1s infinite ease-in-out; }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+</style>
+</head>
+<body>
+  <div class="dock" id="dock" title="Hover or click to open Vector">
+    <svg class="logo" viewBox="0 0 24 24" fill="none">
+      <path d="M5 3.5L19.5 11.2L12.6 13.4L10.2 20.5L5 3.5Z" fill="var(--accent)" stroke="var(--accent-light)" stroke-width="1.3" stroke-linejoin="round"/>
+    </svg>
+    <span class="label">Vector</span>
+    <span class="dot" id="dot"></span>
+  </div>
+<script>
+  const send = (type, payload = {}) => window.ipc && window.ipc.postMessage(JSON.stringify({ type, ...payload }));
+  const dock = document.getElementById('dock');
+  dock.addEventListener('mouseenter', () => send('dock_enter'));
+  dock.addEventListener('mouseleave', () => send('dock_leave'));
+  dock.addEventListener('click', () => send('dock_click'));
+  dock.addEventListener('contextmenu', (e) => { e.preventDefault(); send('dock_click'); });
+
+  window.__vectorDock = {
+    applyTheme(t) {
+      const r = document.documentElement.style;
+      r.setProperty('--bg', t.bg_dock);
+      r.setProperty('--bg-hover', t.bg_dock_hover);
+      r.setProperty('--border', t.border);
+      r.setProperty('--text', t.text_main);
+      r.setProperty('--accent', t.accent);
+      r.setProperty('--accent-light', t.accent_light);
+    },
+    setStatus(working) {
+      const dot = document.getElementById('dot');
+      dot.classList.toggle('working', !!working);
+      document.documentElement.style.setProperty('--dot', working ? '#F59E0B' : '#22C55E');
+    }
+  };
+</script>
+</body>
+</html>

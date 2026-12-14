@@ -1,11 +1,10 @@
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
+# Rust build artifacts
+/target/
+*.pdb
 
 # Personal local runtime data (don't leak chat/clipboard/notes/config to GitHub)
 config.json
+config.corrupt.*.json
 chat_history.json
 clipboard_history.json
 notes.json
@@ -13,3 +12,5 @@ reminders.json
 .vector_version
 .vector_browser_profile/
 .vector_browser_external/
+.vector_ui_profile/
+__pycache__/

@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vector</title>
+<style>
+  :root {
+    --bg: #0D1117;
+    --header: #11161E;
+    --card: #161B22;
+    --card-hover: #1D2430;
+    --input: #0F141B;
+    --border: #21262D;
+    --text: #F0F6FC;
+    --sub: #C9D1D9;
+    --muted: #8B949E;
+    --accent: #38BDF8;
+    --accent-light: #BAE6FD;
+    --bubble-user: #0C4A6E;
+    --bubble-agent: #161B22;
+    --bubble-err: #3A161C;
+    --bubble-warn: #332610;
+    --btn-fg: #082F49;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+  }
+  .app { display: flex; flex-direction: column; width: 100%; height: 100%; border: 1px solid var(--border); }
+
+  /* Header */
+  .header {
+    height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px 0 12px; background: var(--header); border-bottom: 1px solid var(--border); gap: 6px;
+  }
+  .hdr-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .title { font-size: 14px; font-weight: 700; white-space: nowrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px; border-radius: 999px; background: var(--card);
+    border: 1px solid var(--border); font-size: 11px; color: var(--sub); white-space: nowrap;
+  }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: #22C55E; }
+  .pill.working .dot { background: #F59E0B; animation: pulse 1s infinite; }
+  .stop-btn {
+    display: none; border: none; background: #EF4444; color: #fff;
+    border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 700; cursor: pointer;
+  }
+  .pill.working .stop-btn { display: inline-block; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .nav { display: flex; align-items: center; gap: 3px; }
+  .nav-btn {
+    height: 30px; min-width: 30px; padding: 0 7px; border-radius: 8px;
+    border: 1px solid transparent; background: transparent; color: var(--muted);
+    cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+  .nav-btn:hover { background: var(--card-hover); color: var(--text); }
+  .nav-btn.active { background: var(--card); color: var(--accent); border-color: var(--border); }
+  .nav-btn.pin-on { color: var(--accent); }
+
+  /* Body views */
+  .body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  .view { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .view.active { display: flex; animation: fadeIn 140ms ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+  /* Chat View */
+  .chat-scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .welcome {
+    margin: auto; text-align: center; padding: 24px 16px; max-width: 300px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted);
+  }
+  .welcome h2 { font-size: 16px; color: var(--text); }
+  .welcome p { font-size: 12px; line-height: 1.5; }
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
+  .chip {
+    background: var(--card); border: 1px solid var(--border); color: var(--sub);
+    padding: 5px 9px; border-radius: 999px; font-size: 11px; cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--text); }
+
+  .msg-row { display: flex; flex-direction: column; max-width: 88%; }
+  .msg-row.user { align-self: flex-end; align-items: flex-end; }
+  .msg-row.agent, .msg-row.err, .msg-row.warn, .msg-row.sys { align-self: flex-start; align-items: flex-start; }
+  .bubble {
+    padding: 9px 12px; border-radius: 13px; line-height: 1.48; word-break: break-word;
+    white-space: pre-wrap; border: 1px solid var(--border); position: relative;
+  }
+  .msg-row.user .bubble { background: var(--bubble-user); border-color: transparent; color: #F8FAFC; border-bottom-right-radius: 4px; }
+  .msg-row.agent .bubble { background: var(--bubble-agent); border-bottom-left-radius: 4px; }
+  .msg-row.err .bubble { background: var(--bubble-err); border-color: #7F1D1D; }
+  .msg-row.warn .bubble { background: var(--bubble-warn); border-color: #78350F; }
+  .msg-row.sys .bubble { background: transparent; border: none; color: var(--muted); font-size: 11.5px; padding: 2px 4px; }
+  .bubble code { background: rgba(127,127,127,0.18); padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; }
+  .bubble pre { background: rgba(0,0,0,0.35); padding: 8px; border-radius: 8px; overflow-x: auto; margin: 6px 0; font-family: Consolas, monospace; font-size: 11.5px; }
+  .msg-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 10px; color: var(--muted); }
+  .copy-mini { border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 10px; }
+  .copy-mini:hover { color: var(--accent); }
+
+  /* Slash autocomplete popup */
+  .slash-popup {
+    display: none; position: absolute; left: 10px; right: 10px; bottom: 64px;
+    max-height: 190px; overflow-y: auto; background: var(--header);
+    border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    z-index: 50; padding: 4px;
+  }
+  .slash-popup.open { display: block; }
+  .slash-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  }
+  .slash-item:hover, .slash-item.sel { background: var(--card-hover); }
+  .slash-cmd { color: var(--accent); font-weight: 700; font-family: Consolas, monospace; }
+  .slash-use { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Attach bar & composer */
+  .attach-bar {
+    display: none; align-items: center; justify-content: space-between;
+    margin: 0 10px 6px; padding: 5px 10px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--accent); font-size: 11.5px;
+  }
+  .attach-bar.open { display: flex; }
+  .composer-wrap {
+    flex-shrink: 0; padding: 8px 10px 10px; border-top: 1px solid var(--border);
+    background: var(--header); display: flex; align-items: flex-end; gap: 6px;
+  }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--card); color: var(--sub); cursor: pointer; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+  }
+  .icon-btn:hover { border-color: var(--accent); color: var(--text); }
+  .input-box {
+    flex: 1; min-height: 34px; max-height: 96px; resize: none;
+    padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--input); color: var(--text); font-family: inherit; font-size: 13px;
+    outline: none; line-height: 1.35;
+  }
+  .input-box:focus { border-color: var(--accent); }
+  .send-btn {
+    height: 34px; padding: 0 13px; border-radius: 9px; border: none; cursor: pointer;
+    background: var(--accent); color: var(--btn-fg); font-weight: 700; font-size: 12.5px; flex-shrink: 0;
+  }
+  .send-btn:hover { filter: brightness(1.08); }
+
+  /* Cards / Lists (Clipboard, Reminders, Settings) */
+  .scroll-pane { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .pane-hdr { display: flex; align-items: center; justify-content: space-between; }
+  .pane-hdr h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); }
+  .btn-sm {
+    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn-sm:hover { border-color: var(--accent); }
+  .btn-accent { background: var(--accent); color: var(--btn-fg); border-color: transparent; }
+  .btn-danger { color: #FCA5A5; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .item-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  }
+  .item-card:hover { border-color: var(--accent); }
+  .item-text { font-size: 12.5px; line-height: 1.4; word-break: break-word; white-space: pre-wrap; }
+  .item-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .item-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .empty { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 12.5px; }
+
+  /* Form controls */
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
+  input[type="text"], input[type="password"], select {
+    width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--input); color: var(--text); font-size: 12.5px; outline: none;
+  }
+  input[type="text"]:focus, input[type="password"]:focus, select:focus { border-color: var(--accent); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 7px; }
+  .swatch {
+    width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: transform 120ms ease;
+  }
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg); }
+  .seg { display: flex; gap: 6px; }
+  .seg button {
+    flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--input); color: var(--sub); font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .seg button.active { background: var(--accent); color: var(--btn-fg); border-color: transparent; }
+
+  /* Toggle switch */
+  .toggle { position: relative; width: 38px; height: 21px; flex-shrink: 0; }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; inset: 0; border-radius: 999px; background: var(--border);
+    cursor: pointer; transition: background 140ms ease;
+  }
+  .slider::before {
+    content: ""; position: absolute; width: 15px; height: 15px; left: 3px; top: 3px;
+    border-radius: 50%; background: #fff; transition: transform 140ms ease;
+  }
+  .toggle input:checked + .slider { background: var(--accent); }
+  .toggle input:checked + .slider::before { transform: translateX(17px); }
+
+  /* Browser toolbar (native child WebView2 mounts cleanly below this bar!) */
+  .browser-bar {
+    height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 5px;
+    padding: 0 8px; background: var(--header); border-bottom: 1px solid var(--border);
+  }
+  .browser-url { flex: 1; padding: 6px 9px !important; font-size: 12px !important; }
+  .browser-host { flex: 1; background: var(--bg); }
+  .sec-title { font-size: 11px; font-weight: 700; letter-spacing: 0.7px; color: var(--muted); text-transform: uppercase; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- Header -->
+  <div class="header">
+    <div class="hdr-left">
+      <span class="title" id="hdr-title">Vector</span>
+      <span class="pill" id="status-pill">
+        <span class="dot"></span>
+        <span id="status-text">Ready</span>
+        <button class="stop-btn" id="stop-btn" title="Stop active task">Stop</button>
+      </span>
+    </div>
+    <div class="nav">
+      <button class="nav-btn active" data-tab="chat" title="Chat">💬</button>
+      <button class="nav-btn" data-tab="clipboard" title="Clipboard">📋</button>
+      <button class="nav-btn" data-tab="reminders" title="Reminders">⏰</button>
+      <button class="nav-btn" data-tab="browser" title="Browser">🌐</button>
+      <button class="nav-btn" data-tab="settings" title="Settings">⚙️</button>
+      <button class="nav-btn" id="pin-btn" title="Pin popup open">📌</button>
+      <button class="nav-btn" id="close-btn" title="Hide popup">✕</button>
+    </div>
+  </div>
+
+  <!-- Body -->
+  <div class="body">
+    <!-- CHAT TAB -->
+    <div class="view active" id="view-chat">
+      <div class="chat-scroll" id="chat-list"></div>
+      <div class="slash-popup" id="slash-popup"></div>
+      <div class="attach-bar" id="attach-bar">
+        <span id="attach-name"></span>
+        <button class="btn-sm" id="attach-clear">Remove</button>
+      </div>
+      <div class="composer-wrap">
+        <button class="icon-btn" id="attach-btn" title="Attach document for Q&A">📎</button>
+        <button class="icon-btn" id="clear-chat-btn" title="Clear chat">🗑️</button>
+        <textarea class="input-box" id="chat-input" rows="1" placeholder="Ask Vector or type /help..."></textarea>
+        <button class="send-btn" id="send-btn">Send</button>
+      </div>
+    </div>
+
+    <!-- CLIPBOARD TAB -->
+    <div class="view" id="view-clipboard">
+      <div class="scroll-pane">
+        <div class="pane-hdr">
+          <h3>Clipboard History</h3>
+          <button class="btn-sm btn-danger" id="clear-clips-btn">Clear All</button>
+        </div>
+        <div id="clip-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+    </div>
+
+    <!-- REMINDERS TAB -->
+    <div class="view" id="view-reminders">
+      <div class="scroll-pane">
+        <div class="card">
+          <div class="row" style="gap:6px;">
+            <input type="text" id="rem-msg" placeholder="Remind me to..." style="flex:1;" />
+            <input type="text" id="rem-time" placeholder="10m / 3:30pm" style="width:110px;" />
+            <button class="btn-sm btn-accent" id="rem-add-btn">Add</button>
+          </div>
+        </div>
+        <div id="rem-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+    </div>
+
+    <!-- BROWSER TAB -->
+    <div class="view" id="view-browser">
+      <div class="browser-bar">
+        <button class="btn-sm" id="br-back" title="Back">←</button>
+        <button class="btn-sm" id="br-fwd" title="Forward">→</button>
+        <button class="btn-sm" id="br-reload" title="Reload">↻</button>
+        <button class="btn-sm" id="br-home" title="Home">⌂</button>
+        <input type="text" class="browser-url" id="br-url" placeholder="Search or enter URL..." />
+        <button class="btn-sm" id="br-zout" title="Zoom out">−</button>
+        <button class="btn-sm" id="br-zin" title="Zoom in">+</button>
+      </div>
+      <div class="browser-host" id="browser-host"></div>
+    </div>
+
+    <!-- SETTINGS TAB -->
+    <div class="view" id="view-settings">
+      <div class="scroll-pane">
+        <div class="sec-title">Appearance</div>
+        <div class="card">
+          <div class="row">
+            <span>Theme Mode</span>
+            <div class="seg" style="width:160px;">
+              <button id="mode-dark" data-mode="dark">Dark</button>
+              <button id="mode-light" data-mode="light">Light</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Accent Color</label>
+            <div class="swatches" id="swatches"></div>
+          </div>
+          <div class="row" style="gap:6px;">
+            <input type="text" id="custom-hex" placeholder="#38BDF8" style="width:110px;" />
+            <button class="btn-sm" id="apply-hex-btn">Apply Hex</button>
+            <span style="flex:1;"></span>
+            <span style="font-size:12px;">RGB Mode</span>
+            <label class="toggle"><input type="checkbox" id="set-rgb" /><span class="slider"></span></label>
+          </div>
+          <div class="field">
+            <label>Popup Size</label>
+            <div class="seg" id="size-seg">
+              <button data-size="small">Small</button>
+              <button data-size="medium">Medium</button>
+              <button data-size="big">Big</button>
+            </div>
+          </div>
+          <div class="row">
+            <span>Transition Speed</span>
+            <select id="set-transition" style="width:140px;">
+              <option value="0">Instant (0ms)</option>
+              <option value="160">Fast (160ms)</option>
+              <option value="280">Normal (280ms)</option>
+              <option value="420">Smooth (420ms)</option>
+              <option value="600">Slow (600ms)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sec-title">AI Engine & LLM Provider</div>
+        <div class="card">
+          <div class="field">
+            <label>AI Mode</label>
+            <div class="seg" id="aimode-seg">
+              <button data-aimode="hybrid">Hybrid</button>
+              <button data-aimode="python">Local Only</button>
+              <button data-aimode="llm">Full LLM</button>
+            </div>
+          </div>
+          <div class="row">
+            <label style="font-size:11px;color:var(--muted);font-weight:600;">Provider</label>
+            <button class="btn-sm" id="detect-llm-btn">Auto-Detect Local</button>
+          </div>
+          <select id="set-provider">
+            <option value="ollama">Ollama (Local)</option>
+            <option value="lmstudio">LM Studio / Local</option>
+            <option value="openai">OpenAI</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="groq">Groq</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="openai_compat">Custom OpenAI API</option>
+          </select>
+          <div class="field"><label>Endpoint URL</label><input type="text" id="set-url" /></div>
+          <div class="field"><label>Model Name</label><input type="text" id="set-model" /></div>
+          <div class="field"><label>API Key (optional for local)</label><input type="password" id="set-apikey" placeholder="Uses provider env var if blank" /></div>
+          <div id="detect-status" style="font-size:11px;color:var(--muted);"></div>
+        </div>
+
+        <div class="sec-title">Behavior, Hotkey & Media</div>
+        <div class="card">
+          <div class="row">
+            <span>Global Summon Hotkey</span>
+            <select id="set-hotkey" style="width:140px;">
+              <option value="ctrl+shift+a">Ctrl+Shift+A</option>
+              <option value="alt+space">Alt+Space</option>
+              <option value="ctrl+alt+a">Ctrl+Alt+A</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="row"><span>Hide ghost cursor when idle</span><label class="toggle"><input type="checkbox" id="set-hide-idle" /><span class="slider"></span></label></div>
+          <div class="row"><span>Track clipboard history</span><label class="toggle"><input type="checkbox" id="set-track-clip" /><span class="slider"></span></label></div>
+          <div class="row"><span>Background Replay Buffer</span><label class="toggle"><input type="checkbox" id="set-replay" /><span class="slider"></span></label></div>
+          <div class="row">
+            <span>Notification Sound</span>
+            <div style="display:flex;gap:5px;align-items:center;">
+              <select id="set-sound" style="width:105px;">
+                <option value="chime">Chime</option>
+                <option value="bell">Bell</option>
+                <option value="marimba">Marimba</option>
+                <option value="pop">Pop</option>
+              </select>
+              <button class="btn-sm" id="test-sound-btn">Test</button>
+            </div>
+          </div>
+          <div class="row">
+            <span>Volume (<span id="vol-val">70</span>%)</span>
+            <input type="range" id="set-vol" min="0" max="100" value="70" style="width:140px;" />
+          </div>
+          <div class="row"><span>Start with Windows</span><label class="toggle"><input type="checkbox" id="set-startup" /><span class="slider"></span></label></div>
+          <div class="row">
+            <button class="btn-sm" id="shortcut-btn">Create Desktop Shortcut</button>
+            <button class="btn-sm btn-accent" id="save-settings-btn">Save Settings</button>
+          </div>
+        </div>
+
+        <div class="sec-title">Custom Plugins (Rhai)</div>
+        <div class="card">
+          <div class="row">
+            <span style="font-size:11.5px;color:var(--muted);">Drop <code>.rhai</code> files into <code>plugins/</code></span>
+            <button class="btn-sm" id="reload-plugins-btn">Reload Plugins</button>
+          </div>
+          <div id="plugin-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div class="sec-title">About & Updates</div>
+        <div class="card">
+          <div class="row">
+            <span id="version-lbl" style="font-weight:700;">Vector v1.0.0 (Rust)</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-sm" id="check-update-btn">Check Update</button>
+              <button class="btn-sm btn-accent" id="apply-update-btn">Update</button>
+            </div>
+          </div>
+          <div id="update-msg" style="font-size:11.5px;color:var(--muted);"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const send = (type, payload = {}) => window.ipc && window.ipc.postMessage(JSON.stringify({ type, ...payload }));
+const state = {
+  tab: 'chat',
+  pinned: false,
+  config: {},
+  palettes: [],
+  providers: [],
+  slashCmds: [],
+  slashIndex: 0,
+  history: [],
+  histPos: -1,
+  attachedPath: '',
+};
+
+const esc = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const renderMd = (text) => {
+  let s = esc(text);
+  s = s.replace(/```([\s\S]*?)```/g, (_, code) => `<pre>${code.trim()}</pre>`);
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:var(--accent);" onclick="event.preventDefault();send(\'open_browser\',{target:\'$1\'})">$1</a>');
+  return s;
+};
+
+// Hover tracking for auto-close when unpinned
+document.addEventListener('mouseenter', () => send('popup_enter'));
+document.addEventListener('mouseleave', () => send('popup_leave'));
+
+// Tab switching
+const switchTab = (tab) => {
+  state.tab = tab;
+  document.querySelectorAll('.nav-btn[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + tab));
+  const titles = { chat: 'Vector', clipboard: 'Clipboard', reminders: 'Reminders', browser: 'Browser', settings: 'Settings' };
+  document.getElementById('hdr-title').textContent = titles[tab] || 'Vector';
+  send('switch_tab', { tab });
+};
+document.querySelectorAll('.nav-btn[data-tab]').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+document.getElementById('pin-btn').addEventListener('click', () => send('toggle_pin'));
+document.getElementById('close-btn').addEventListener('click', () => send('close_popup'));
+document.getElementById('stop-btn').addEventListener('click', () => send('stop_tasks'));
+
+// Chat composer + slash autocomplete + history
+const chatInput = document.getElementById('chat-input');
+const slashPopup = document.getElementById('slash-popup');
+
+const updateSlashPopup = () => {
+  const val = chatInput.value;
+  if (!val.startsWith('/') || val.includes('\n') || val.includes(' ')) {
+    slashPopup.classList.remove('open');
+    return;
+  }
+  const q = val.toLowerCase();
+  const matches = state.slashCmds.filter(c => c.command.startsWith(q)).slice(0, 12);
+  if (!matches.length) {
+    slashPopup.classList.remove('open');
+    return;
+  }
+  state.slashIndex = Math.min(state.slashIndex, matches.length - 1);
+  slashPopup.innerHTML = matches.map((c, i) => `
+    <div class="slash-item ${i === state.slashIndex ? 'sel' : ''}" data-cmd="${esc(c.command)}" data-arg="${c.takes_arg ? '1' : '0'}">
+      <span class="slash-cmd">${esc(c.command)}</span>
+      <span class="slash-use">${esc(c.usage)}</span>
+    </div>
+  `).join('');
+  slashPopup.querySelectorAll('.slash-item').forEach(el => {
+    el.addEventListener('click', () => {
+      chatInput.value = el.dataset.cmd + (el.dataset.arg === '1' ? ' ' : '');
+      slashPopup.classList.remove('open');
+      chatInput.focus();
+    });
+  });
+  slashPopup.classList.add('open');
+};
+
+const submitChat = () => {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  state.history.push(text);
+  state.histPos = state.history.length;
+  chatInput.value = '';
+  chatInput.style.height = '34px';
+  slashPopup.classList.remove('open');
+  send('chat_send', { text, attached_path: state.attachedPath });
+  if (state.attachedPath) {
+    state.attachedPath = '';
+    document.getElementById('attach-bar').classList.remove('open');
+  }
+};
+
+chatInput.addEventListener('input', () => {
+  chatInput.style.height = '34px';
+  chatInput.style.height = Math.min(96, chatInput.scrollHeight) + 'px';
+  updateSlashPopup();
+});
+chatInput.addEventListener('keydown', (e) => {
+  if (slashPopup.classList.contains('open')) {
+    const items = slashPopup.querySelectorAll('.slash-item');
+    if (e.key === 'ArrowDown') { e.preventDefault(); state.slashIndex = (state.slashIndex + 1) % items.length; updateSlashPopup(); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); state.slashIndex = (state.slashIndex - 1 + items.length) % items.length; updateSlashPopup(); return; }
+    if (e.key === 'Tab' || (e.key === 'Enter' && items[state.slashIndex])) {
+      e.preventDefault();
+      items[state.slashIndex].click();
+      return;
+    }
+    if (e.key === 'Escape') { slashPopup.classList.remove('open'); return; }
+  }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitChat(); return; }
+  if (e.key === 'ArrowUp' && !chatInput.value && state.history.length) {
+    e.preventDefault();
+    state.histPos = Math.max(0, state.histPos - 1);
+    chatInput.value = state.history[state.histPos] || '';
+  } else if (e.key === 'ArrowDown' && state.histPos >= 0) {
+    state.histPos = Math.min(state.history.length, state.histPos + 1);
+    chatInput.value = state.history[state.histPos] || '';
+  }
+});
+document.getElementById('send-btn').addEventListener('click', submitChat);
+document.getElementById('clear-chat-btn').addEventListener('click', () => send('clear_chat'));
+document.getElementById('attach-btn').addEventListener('click', () => send('pick_document'));
+document.getElementById('attach-clear').addEventListener('click', () => {
+  state.attachedPath = '';
+  document.getElementById('attach-bar').classList.remove('open');
+});
+
+// Clipboard
+document.getElementById('clear-clips-btn').addEventListener('click', () => send('clear_clips'));
+
+// Reminders
+const addReminder = () => {
+  const message = document.getElementById('rem-msg').value.trim();
+  const time = document.getElementById('rem-time').value.trim();
+  if (!message || !time) return;
+  send('add_reminder', { message, time });
+  document.getElementById('rem-msg').value = '';
+  document.getElementById('rem-time').value = '';
+};
+document.getElementById('rem-add-btn').addEventListener('click', addReminder);
+document.getElementById('rem-time').addEventListener('keydown', (e) => { if (e.key === 'Enter') addReminder(); });
+
+// Browser toolbar
+document.getElementById('br-back').addEventListener('click', () => send('browser_nav', { action: 'back' }));
+document.getElementById('br-fwd').addEventListener('click', () => send('browser_nav', { action: 'forward' }));
+document.getElementById('br-reload').addEventListener('click', () => send('browser_nav', { action: 'reload' }));
+document.getElementById('br-home').addEventListener('click', () => send('browser_nav', { action: 'home' }));
+document.getElementById('br-zin').addEventListener('click', () => send('browser_nav', { action: 'zoom_in' }));
+document.getElementById('br-zout').addEventListener('click', () => send('browser_nav', { action: 'zoom_out' }));
+document.getElementById('br-url').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') send('browser_nav', { action: 'go', url: e.target.value.trim() });
+});
+
+// Settings controls
+const collectAndSaveSettings = () => {
+  const payload = {
+    ui_mode: state.config.ui_mode || 'dark',
+    theme_color: state.config.theme_color || 'blue',
+    custom_color_hex: document.getElementById('custom-hex').value.trim(),
+    rgb_mode: document.getElementById('set-rgb').checked,
+    popup_size: state.config.popup_size || 'small',
+    transition_duration_ms: parseInt(document.getElementById('set-transition').value, 10) || 0,
+    ai_mode: state.config.ai_mode || 'hybrid',
+    llm_provider: document.getElementById('set-provider').value,
+    llm_url: document.getElementById('set-url').value.trim(),
+    llm_model: document.getElementById('set-model').value.trim(),
+    llm_api_key: document.getElementById('set-apikey').value,
+    global_hotkey: document.getElementById('set-hotkey').value,
+    hide_on_idle: document.getElementById('set-hide-idle').checked,
+    track_clipboard: document.getElementById('set-track-clip').checked,
+    replay_buffer_enabled: document.getElementById('set-replay').checked,
+    notif_sound: document.getElementById('set-sound').value,
+    notif_volume: parseInt(document.getElementById('set-vol').value, 10) || 0,
+    start_with_windows: document.getElementById('set-startup').checked,
+  };
+  send('save_settings', { config: payload });
+};
+
+document.querySelectorAll('#mode-dark, #mode-light').forEach(b => b.addEventListener('click', () => {
+  state.config.ui_mode = b.dataset.mode;
+  collectAndSaveSettings();
+}));
+document.querySelectorAll('#size-seg button').forEach(b => b.addEventListener('click', () => {
+  state.config.popup_size = b.dataset.size;
+  collectAndSaveSettings();
+}));
+document.querySelectorAll('#aimode-seg button').forEach(b => b.addEventListener('click', () => {
+  state.config.ai_mode = b.dataset.aimode;
+  collectAndSaveSettings();
+}));
+document.getElementById('apply-hex-btn').addEventListener('click', () => {
+  state.config.theme_color = 'custom';
+  collectAndSaveSettings();
+});
+document.getElementById('set-rgb').addEventListener('change', collectAndSaveSettings);
+document.getElementById('set-transition').addEventListener('change', collectAndSaveSettings);
+document.getElementById('set-provider').addEventListener('change', (e) => {
+  const p = state.providers.find(x => x.id === e.target.value);
+  if (p) {
+    document.getElementById('set-url').value = p.default_url;
+    document.getElementById('set-model').value = p.default_model;
+  }
+});
+document.getElementById('set-vol').addEventListener('input', (e) => {
+  document.getElementById('vol-val').textContent = e.target.value;
+});
+document.getElementById('test-sound-btn').addEventListener('click', () => {
+  send('test_sound', {
+    sound: document.getElementById('set-sound').value,
+    volume: parseInt(document.getElementById('set-vol').value, 10) || 70,
+  });
+});
+document.getElementById('detect-llm-btn').addEventListener('click', () => {
+  document.getElementById('detect-status').textContent = 'Scanning localhost (Ollama, LM Studio, llama.cpp, vLLM)...';
+  send('detect_llms');
+});
+document.getElementById('shortcut-btn').addEventListener('click', () => send('create_shortcut'));
+document.getElementById('save-settings-btn').addEventListener('click', collectAndSaveSettings);
+document.getElementById('reload-plugins-btn').addEventListener('click', () => send('reload_plugins'));
+document.getElementById('check-update-btn').addEventListener('click', () => {
+  document.getElementById('update-msg').textContent = 'Checking GitHub...';
+  send('check_update');
+});
+document.getElementById('apply-update-btn').addEventListener('click', () => {
+  document.getElementById('update-msg').textContent = 'Applying update...';
+  send('apply_update');
+});
+
+// Rendering helpers called from Rust
+const renderChat = (msgs) => {
+  const list = document.getElementById('chat-list');
+  if (!msgs || !msgs.length) {
+    list.innerHTML = `
+      <div class="welcome">
+        <h2>Hey! I'm Vector</h2>
+        <p>Native Rust & WebView2 desktop assistant. Ask a question, run desktop commands, or type <code>/help</code>.</p>
+        <div class="chips">
+          <button class="chip" onclick="send('chat_send',{text:'/stats'})">/stats</button>
+          <button class="chip" onclick="send('chat_send',{text:'/speedtest'})">/speedtest</button>
+          <button class="chip" onclick="send('chat_send',{text:'/screenshot'})">/screenshot</button>
+          <button class="chip" onclick="send('chat_send',{text:'/flip'})">/flip</button>
+        </div>
+      </div>`;
+    return;
+  }
+  list.innerHTML = '';
+  msgs.forEach(m => appendBubble(m.tag, m.text, m.timestamp, false));
+  list.scrollTop = list.scrollHeight;
+};
+
+const appendBubble = (tag, text, ts, scroll = true) => {
+  const list = document.getElementById('chat-list');
+  const welcome = list.querySelector('.welcome');
+  if (welcome) welcome.remove();
+  const row = document.createElement('div');
+  row.className = 'msg-row ' + (tag || 'agent');
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  b.innerHTML = renderMd(text);
+  row.appendChild(b);
+  if (tag !== 'sys') {
+    const meta = document.createElement('div');
+    meta.className = 'msg-meta';
+    meta.innerHTML = `<span>${esc(ts || '')}</span>`;
+    const cp = document.createElement('button');
+    cp.className = 'copy-mini';
+    cp.textContent = 'Copy';
+    cp.onclick = () => {
+      send('copy_clip', { text });
+      cp.textContent = 'Copied!';
+      setTimeout(() => cp.textContent = 'Copy', 1200);
+    };
+    meta.appendChild(cp);
+    row.appendChild(meta);
+  }
+  list.appendChild(row);
+  if (scroll) list.scrollTop = list.scrollHeight;
+};
+
+const renderClips = (clips) => {
+  const el = document.getElementById('clip-list');
+  if (!clips || !clips.length) { el.innerHTML = '<div class="empty">Clipboard history is empty. Copy any text to capture it here.</div>'; return; }
+  el.innerHTML = clips.map(c => `
+    <div class="item-card">
+      <div style="min-width:0;flex:1;">
+        <div class="item-text">${esc(c.text.slice(0, 280))}${c.text.length > 280 ? '…' : ''}</div>
+        <div class="item-sub">${esc(c.copied_at)}</div>
+      </div>
+      <div class="item-actions">
+        <button class="btn-sm" data-copy-id="${esc(c.id)}">Copy</button>
+        <button class="btn-sm btn-danger" data-del-id="${esc(c.id)}">✕</button>
+      </div>
+    </div>
+  `).join('');
+  clips.forEach(c => {
+    const cp = el.querySelector(`[data-copy-id="${c.id}"]`);
+    const dl = el.querySelector(`[data-del-id="${c.id}"]`);
+    if (cp) cp.onclick = () => send('copy_clip', { text: c.text });
+    if (dl) dl.onclick = () => send('delete_clip', { id: c.id });
+  });
+};
+
+const renderReminders = (rems) => {
+  const el = document.getElementById('rem-list');
+  if (!rems || !rems.length) { el.innerHTML = '<div class="empty">No reminders yet. Add one above or type <code>/remind 10m Stretch</code>.</div>'; return; }
+  el.innerHTML = rems.map(r => `
+    <div class="item-card">
+      <div style="min-width:0;flex:1;">
+        <div class="item-text" style="${r.triggered ? 'opacity:0.55;text-decoration:line-through;' : ''}">${esc(r.message)}</div>
+        <div class="item-sub">${esc(r.friendly_due)}</div>
+      </div>
+      <div class="item-actions">
+        <button class="btn-sm btn-danger" data-del-rem="${esc(r.id)}">✕</button>
+      </div>
+    </div>
+  `).join('');
+  rems.forEach(r => {
+    const dl = el.querySelector(`[data-del-rem="${r.id}"]`);
+    if (dl) dl.onclick = () => send('delete_reminder', { id: r.id });
+  });
+};
+
+const renderPlugins = (plugins) => {
+  const el = document.getElementById('plugin-list');
+  if (!plugins || !plugins.length) { el.innerHTML = '<div style="font-size:11.5px;color:var(--muted);">No plugins found in plugins/.</div>'; return; }
+  el.innerHTML = plugins.map(p => `
+    <div class="row" style="padding:5px 0;border-top:1px solid var(--border);">
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:600;font-size:12px;">${esc(p.name)} <span style="color:var(--muted);font-weight:400;">v${esc(p.version)}</span></div>
+        <div style="font-size:11px;color:${p.error ? '#FCA5A5' : 'var(--muted)'};">${esc(p.error || p.description || (p.commands || []).join(', '))}</div>
+      </div>
+      <label class="toggle"><input type="checkbox" data-pid="${esc(p.plugin_id)}" ${p.enabled ? 'checked' : ''} /><span class="slider"></span></label>
+    </div>
+  `).join('');
+  el.querySelectorAll('input[data-pid]').forEach(cb => {
+    cb.addEventListener('change', () => send('toggle_plugin', { plugin_id: cb.dataset.pid, enabled: cb.checked }));
+  });
+};
+
+window.__vectorUI = {
+  hydrate(data) {
+    state.config = data.config || {};
+    state.palettes = data.palettes || [];
+    state.providers = data.providers || [];
+    state.slashCmds = data.slash_commands || [];
+    this.applyTheme(data.theme);
+    renderChat(data.chat);
+    renderClips(data.clips);
+    renderReminders(data.reminders);
+    renderPlugins(data.plugins);
+    document.getElementById('version-lbl').textContent = 'Vector ' + (data.version || 'v1.0.0') + ' (Rust)';
+    this.syncSettingsForm(state.config);
+  },
+  applyTheme(t) {
+    if (!t) return;
+    const r = document.documentElement.style;
+    r.setProperty('--bg', t.bg_panel);
+    r.setProperty('--header', t.bg_header);
+    r.setProperty('--card', t.bg_card);
+    r.setProperty('--card-hover', t.bg_card_hover);
+    r.setProperty('--input', t.bg_input);
+    r.setProperty('--border', t.border);
+    r.setProperty('--text', t.text_main);
+    r.setProperty('--sub', t.text_sub);
+    r.setProperty('--muted', t.text_muted);
+    r.setProperty('--accent', t.accent);
+    r.setProperty('--accent-light', t.accent_light);
+    r.setProperty('--bubble-user', t.bubble_user);
+    r.setProperty('--bubble-agent', t.bubble_agent);
+    r.setProperty('--btn-fg', t.btn_fg);
+  },
+  syncSettingsForm(c) {
+    state.config = c;
+    document.getElementById('mode-dark').classList.toggle('active', c.ui_mode !== 'light');
+    document.getElementById('mode-light').classList.toggle('active', c.ui_mode === 'light');
+    document.querySelectorAll('#size-seg button').forEach(b => b.classList.toggle('active', b.dataset.size === (c.popup_size || 'small')));
+    document.querySelectorAll('#aimode-seg button').forEach(b => b.classList.toggle('active', b.dataset.aimode === (c.ai_mode || 'hybrid')));
+    document.getElementById('custom-hex').value = c.custom_color_hex || '';
+    document.getElementById('set-rgb').checked = !!c.rgb_mode;
+    document.getElementById('set-transition').value = String(c.transition_duration_ms ?? 280);
+    document.getElementById('set-provider').value = c.llm_provider || 'ollama';
+    document.getElementById('set-url').value = c.llm_url || '';
+    document.getElementById('set-model').value = c.llm_model || '';
+    document.getElementById('set-apikey').value = c.llm_api_key || '';
+    document.getElementById('set-hotkey').value = c.global_hotkey || 'ctrl+shift+a';
+    document.getElementById('set-hide-idle').checked = !!c.hide_on_idle;
+    document.getElementById('set-track-clip').checked = !!c.track_clipboard;
+    document.getElementById('set-replay').checked = !!c.replay_buffer_enabled;
+    document.getElementById('set-sound').value = c.notif_sound || 'chime';
+    document.getElementById('set-vol').value = String(c.notif_volume ?? 70);
+    document.getElementById('vol-val').textContent = String(c.notif_volume ?? 70);
+    document.getElementById('set-startup').checked = !!c.start_with_windows;
+
+    const sw = document.getElementById('swatches');
+    sw.innerHTML = state.palettes.map(p => `<div class="swatch ${c.theme_color === p.key ? 'active' : ''}" data-key="${p.key}" title="${p.label}" style="background:${p.primary};"></div>`).join('');
+    sw.querySelectorAll('.swatch').forEach(el => {
+      el.addEventListener('click', () => {
+        state.config.theme_color = el.dataset.key;
+        document.getElementById('set-rgb').checked = false;
+        collectAndSaveSettings();
+      });
+    });
+  },
+  appendMessage(tag, text, ts) { appendBubble(tag, text, ts, true); },
+  clearChat() { renderChat([]); },
+  updateClips(clips) { renderClips(clips); },
+  updateReminders(rems) { renderReminders(rems); },
+  updatePlugins(plugins, cmds) { renderPlugins(plugins); if (cmds) state.slashCmds = cmds; },
+  setStatus(text, working) {
+    document.getElementById('status-text').textContent = text || 'Ready';
+    document.getElementById('status-pill').classList.toggle('working', !!working);
+  },
+  setPinned(pinned) {
+    state.pinned = !!pinned;
+    document.getElementById('pin-btn').classList.toggle('pin-on', state.pinned);
+  },
+  setTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll('.nav-btn[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + tab));
+    const titles = { chat: 'Vector', clipboard: 'Clipboard', reminders: 'Reminders', browser: 'Browser', settings: 'Settings' };
+    document.getElementById('hdr-title').textContent = titles[tab] || 'Vector';
+  },
+  setBrowserUrl(url) { document.getElementById('br-url').value = url || ''; },
+  setAttachedFile(path, name) {
+    state.attachedPath = path || '';
+    document.getElementById('attach-name').textContent = '📎 ' + (name || '');
+    document.getElementById('attach-bar').classList.toggle('open', !!path);
+  },
+  setDetectStatus(msg, detected) {
+    document.getElementById('detect-status').textContent = msg || '';
+    if (detected) {
+      document.getElementById('set-provider').value = detected.provider;
+      document.getElementById('set-url').value = detected.url;
+      document.getElementById('set-model').value = detected.model;
+    }
+  },
+  setUpdateStatus(msg) { document.getElementById('update-msg').textContent = msg || ''; },
+  focusInput() { if (state.tab === 'chat') chatInput.focus(); },
+};
+
+// Request initial hydration from Rust backend once DOM is ready
+send('ui_ready');
+</script>
+</body>
+</html>
