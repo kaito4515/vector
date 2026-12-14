@@ -1,4 +1,4 @@
-# Vector — Native Rust & WebView2 Desktop AI Agent (`v1.0.0`)
+# Vector — Native Rust & WebView2 Desktop AI Agent (`v1.0.1`)
 
 A fast, lightweight Windows desktop AI assistant rewritten in **native Rust** with **Windows WebView2** (`tao` + `wry`), official Microsoft `windows` Win32/COM/WASAPI/Media Foundation bindings, native SChannel TLS, a floating taskbar dock & modern popup UI, a per-pixel-alpha ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -56,6 +56,10 @@ A fast, lightweight Windows desktop AI assistant rewritten in **native Rust** wi
 
 ## Latest Updates (Last 3 Releases)
 
+### `v1.0.1` — Self-Contained Single-File `vector.exe` (Fix Missing `WebView2Loader.dll`)
+* **Fixed**: Embedded Microsoft's official `WebView2Loader.dll` directly inside `vector.exe` via `src/wv2_shim.rs` + `build.rs` on non-MSVC Windows builds (`gnullvm`/`gnu`), eliminating the *"WebView2Loader.dll was not found"* startup error so `vector.exe` runs anywhere as a true single-file executable.
+* **Verified**: Added runtime test `embedded_webview2_loader_works_without_external_dll` (`16/16` Rust unit tests passing, zero compiler warnings) and attached standalone `vector.exe` directly to the GitHub Release.
+
 ### `v1.0.0` — Full Native Rust + WebView2 Rewrite
 * **Rewritten in Rust**: Migrated the entire Vector codebase (~14 Rust modules + 3 embedded WebView2 UI views) from Python/Tkinter to native Rust (`tao` + `wry` + official Microsoft `windows` crate + Windows SChannel TLS).
 * **Full Feature Parity**: Floating taskbar dock, 5-tab WebView2 popup (Chat with Markdown & slash autocomplete, Clipboard with password-manager exclusion, Reminders, isolated child WebView2 Browser tab, full Settings), native `UpdateLayeredWindow` ghost cursor, Win32 floating toast alerts + WAV chimes, 9 LLM providers + local auto-detect, SSRF-hardened ReAct web scraper, WASAPI + Media Foundation H.264/AAC MP4 recording & Replay Buffer, speed test, sandboxed Rhai drop-in plugins (`plugins/*.rhai`), and 1-click GitHub updater.
@@ -63,9 +67,6 @@ A fast, lightweight Windows desktop AI assistant rewritten in **native Rust** wi
 
 ### `v0.15.12` — Remove Ambient Gradient Overlay Layer *(Python Legacy)*
 * **Removed**: Removed the Win32 `UpdateLayeredWindow` ambient gradient overlay and its Settings toggle while keeping the unscrollable Vector Browser Start Page.
-
-### `v0.15.11` — Ambient Glow Z-Order/Sync Fix & Balanced AI Slang Tone *(Python Legacy)*
-* **Fixed**: Fixed ambient glow Z-order and slide-in sync, and refined AI prompts so Vector understands casual slang naturally without overusing slang.
 
 ---
 

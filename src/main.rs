@@ -13,6 +13,7 @@ mod toast;
 mod updater;
 mod web_scraper;
 mod win32;
+mod wv2_shim;
 
 use brain::{normalize_browser_target, AgentBrain, SLASH_COMMANDS};
 use config::{

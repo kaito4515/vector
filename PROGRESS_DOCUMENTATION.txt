@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v1.0.0 | Updated: 2026-12-14
+                   Current Version: v1.0.1 | Updated: 2026-12-14
 ================================================================================
 
 1. OVERVIEW
@@ -748,3 +748,18 @@ v1.0.0 (2026-12-14) — Full Native Rust + WebView2 Rewrite
 - Added `build.ps1` supporting both MSVC and self-contained LLVM-GNU Rust builds
   without Visual Studio; verified 15/15 Rust unit tests passing with zero
   compiler warnings and built optimized release `vector.exe`.
+
+
+v1.0.1 (2026-12-14) — Self-Contained Single-File `vector.exe` (No External DLL)
+--------------------------------------------------------------------------------
+- Fixed *"The code execution cannot proceed because WebView2Loader.dll was not
+  found"* when installing or moving `vector.exe` on non-MSVC Rust builds
+  (`gnullvm`/`gnu`).
+- Added `src/wv2_shim.rs` and updated `build.rs` to intercept `webview2-com-sys`'s
+  dynamic `-lWebView2Loader.dll` link with an embedded copy of Microsoft's
+  official `WebView2Loader.dll` (auto-extracted to `%LOCALAPPDATA%\Vector\runtime`
+  with temp/exe-dir fallback and loaded via `LoadLibraryW`).
+- Verified zero `WebView2Loader.dll` PE import entries in `vector.exe` and added
+  runtime unit test `embedded_webview2_loader_works_without_external_dll`
+  (16/16 Rust unit tests passing, zero compiler warnings).
+- Published standalone `vector.exe` directly as a GitHub Release asset on `v1.0.1`.

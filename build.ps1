@@ -36,12 +36,5 @@ if ($ProfileFlag) { $BuildArgs += $ProfileFlag }
 & cargo @BuildArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# Ensure WebView2Loader.dll sits alongside vector.exe for portable zero-setup launch
 $OutDir = Join-Path $RepoDir "target\$TargetSub"
-$Loader = Get-ChildItem (Join-Path $OutDir "build") -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -like "*\x64\*" } | Select-Object -First 1
-if ($Loader) {
-    Copy-Item $Loader.FullName (Join-Path $OutDir "WebView2Loader.dll") -Force
-}
-
-Write-Host "Built: $(Join-Path $OutDir 'vector.exe')" -ForegroundColor Green
+Write-Host "Built standalone single-file binary: $(Join-Path $OutDir 'vector.exe')" -ForegroundColor Green

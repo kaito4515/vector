@@ -1,6 +1,6 @@
 [package]
 name = "vector"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Vector — Native Rust & WebView2 Windows Desktop AI Assistant"
 authors = ["kaito4515"]

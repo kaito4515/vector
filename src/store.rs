@@ -230,6 +230,7 @@ impl LocalStore {
             .clone()
     }
 
+    #[allow(dead_code)]
     pub fn delete_note(&self, index_1based: usize) -> Option<NoteItem> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if index_1based >= 1 && index_1based <= g.notes.len() {
