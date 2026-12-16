@@ -30,80 +30,86 @@
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     font-size: 13px;
   }
-  .app { display: flex; flex-direction: column; width: 100%; height: 100%; border: 1px solid var(--border); }
+  .app { display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--bg); }
 
   /* Header */
   .header {
-    height: 48px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
-    padding: 0 10px 0 12px; background: var(--header); border-bottom: 1px solid var(--border); gap: 6px;
+    height: 46px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 0 12px; background: var(--header); border-bottom: 1px solid var(--border); gap: 6px;
   }
-  .hdr-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .title { font-size: 14px; font-weight: 700; white-space: nowrap; }
+  .hdr-left { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; overflow: hidden; }
+  .title { font-size: 13.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0; }
   .pill {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 3px 8px; border-radius: 999px; background: var(--card);
+    display: inline-flex; align-items: center; gap: 5px; max-width: 130px; min-width: 0;
+    padding: 2.5px 8px; border-radius: 999px; background: var(--card);
     border: 1px solid var(--border); font-size: 11px; color: var(--sub); white-space: nowrap;
   }
-  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: #22C55E; }
+  #status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: #22C55E; flex-shrink: 0; }
   .pill.working .dot { background: #F59E0B; animation: pulse 1s infinite; }
   .stop-btn {
-    display: none; border: none; background: #EF4444; color: #fff;
-    border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 700; cursor: pointer;
+    display: none; border: none; background: #EF4444; color: #fff; flex-shrink: 0;
+    border-radius: 999px; padding: 1px 6px; font-size: 10px; font-weight: 700; cursor: pointer;
   }
   .pill.working .stop-btn { display: inline-block; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
-  .nav { display: flex; align-items: center; gap: 3px; }
+  .nav { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
   .nav-btn {
-    height: 30px; min-width: 30px; padding: 0 7px; border-radius: 8px;
+    width: 28px; height: 28px; border-radius: 7px;
     border: 1px solid transparent; background: transparent; color: var(--muted);
-    cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    transition: background 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms ease, border-color 150ms ease, transform 120ms ease;
   }
+  .nav-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .nav-btn:hover { background: var(--card-hover); color: var(--text); }
+  .nav-btn:active { transform: scale(0.93); }
   .nav-btn.active { background: var(--card); color: var(--accent); border-color: var(--border); }
-  .nav-btn.pin-on { color: var(--accent); }
+  .nav-btn.pin-on { color: var(--accent); background: var(--card); }
+  .nav-sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; }
 
   /* Body views */
-  .body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+  .body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
   .view { display: none; flex: 1; min-height: 0; flex-direction: column; }
-  .view.active { display: flex; animation: fadeIn 140ms ease; }
-  @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+  .view.active { display: flex; animation: tabReveal 190ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes tabReveal { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 
   /* Scrollbars */
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
   ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
   /* Chat View */
-  .chat-scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .chat-scroll { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth; }
   .welcome {
-    margin: auto; text-align: center; padding: 24px 16px; max-width: 300px;
+    margin: auto; text-align: center; padding: 20px 14px; max-width: 280px;
     display: flex; flex-direction: column; align-items: center; gap: 8px; color: var(--muted);
   }
-  .welcome h2 { font-size: 16px; color: var(--text); }
+  .welcome h2 { font-size: 15.5px; color: var(--text); }
   .welcome p { font-size: 12px; line-height: 1.5; }
   .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
   .chip {
     background: var(--card); border: 1px solid var(--border); color: var(--sub);
-    padding: 5px 9px; border-radius: 999px; font-size: 11px; cursor: pointer;
+    padding: 4px 9px; border-radius: 999px; font-size: 11px; cursor: pointer;
+    transition: border-color 140ms ease, color 140ms ease, transform 140ms ease;
   }
-  .chip:hover { border-color: var(--accent); color: var(--text); }
+  .chip:hover { border-color: var(--accent); color: var(--text); transform: translateY(-1px); }
 
-  .msg-row { display: flex; flex-direction: column; max-width: 88%; }
+  .msg-row { display: flex; flex-direction: column; max-width: 88%; animation: bubbleIn 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+  @keyframes bubbleIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
   .msg-row.user { align-self: flex-end; align-items: flex-end; }
   .msg-row.agent, .msg-row.err, .msg-row.warn, .msg-row.sys { align-self: flex-start; align-items: flex-start; }
   .bubble {
-    padding: 9px 12px; border-radius: 13px; line-height: 1.48; word-break: break-word;
-    white-space: pre-wrap; border: 1px solid var(--border); position: relative;
+    padding: 8px 11px; border-radius: 12px; line-height: 1.46; word-break: break-word;
+    white-space: pre-wrap; border: 1px solid var(--border); position: relative; font-size: 12.5px;
   }
   .msg-row.user .bubble { background: var(--bubble-user); border-color: transparent; color: #F8FAFC; border-bottom-right-radius: 4px; }
   .msg-row.agent .bubble { background: var(--bubble-agent); border-bottom-left-radius: 4px; }
   .msg-row.err .bubble { background: var(--bubble-err); border-color: #7F1D1D; }
   .msg-row.warn .bubble { background: var(--bubble-warn); border-color: #78350F; }
   .msg-row.sys .bubble { background: transparent; border: none; color: var(--muted); font-size: 11.5px; padding: 2px 4px; }
-  .bubble code { background: rgba(127,127,127,0.18); padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 12px; }
+  .bubble code { background: rgba(127,127,127,0.18); padding: 1px 4px; border-radius: 4px; font-family: Consolas, monospace; font-size: 11.5px; }
   .bubble pre { background: rgba(0,0,0,0.35); padding: 8px; border-radius: 8px; overflow-x: auto; margin: 6px 0; font-family: Consolas, monospace; font-size: 11.5px; }
   .msg-meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 10px; color: var(--muted); }
   .copy-mini { border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 10px; }
@@ -111,12 +117,12 @@
 
   /* Slash autocomplete popup */
   .slash-popup {
-    display: none; position: absolute; left: 10px; right: 10px; bottom: 64px;
-    max-height: 190px; overflow-y: auto; background: var(--header);
+    display: none; position: absolute; left: 10px; right: 10px; bottom: 58px;
+    max-height: 185px; overflow-y: auto; background: var(--header);
     border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
     z-index: 50; padding: 4px;
   }
-  .slash-popup.open { display: block; }
+  .slash-popup.open { display: block; animation: tabReveal 120ms ease; }
   .slash-item {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12px;
@@ -133,98 +139,109 @@
   }
   .attach-bar.open { display: flex; }
   .composer-wrap {
-    flex-shrink: 0; padding: 8px 10px 10px; border-top: 1px solid var(--border);
+    flex-shrink: 0; padding: 8px 10px; border-top: 1px solid var(--border);
     background: var(--header); display: flex; align-items: flex-end; gap: 6px;
   }
   .icon-btn {
-    width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border);
+    width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border);
     background: var(--card); color: var(--sub); cursor: pointer; flex-shrink: 0;
-    display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: border-color 140ms ease, color 140ms ease, transform 120ms ease;
   }
+  .icon-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .icon-btn:hover { border-color: var(--accent); color: var(--text); }
+  .icon-btn:active { transform: scale(0.94); }
   .input-box {
-    flex: 1; min-height: 34px; max-height: 96px; resize: none;
-    padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border);
-    background: var(--input); color: var(--text); font-family: inherit; font-size: 13px;
-    outline: none; line-height: 1.35;
+    flex: 1; min-height: 32px; max-height: 92px; resize: none;
+    padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--input); color: var(--text); font-family: inherit; font-size: 12.5px;
+    outline: none; line-height: 1.35; transition: border-color 140ms ease;
   }
   .input-box:focus { border-color: var(--accent); }
   .send-btn {
-    height: 34px; padding: 0 13px; border-radius: 9px; border: none; cursor: pointer;
-    background: var(--accent); color: var(--btn-fg); font-weight: 700; font-size: 12.5px; flex-shrink: 0;
+    height: 32px; padding: 0 12px; border-radius: 8px; border: none; cursor: pointer;
+    background: var(--accent); color: var(--btn-fg); font-weight: 700; font-size: 12px; flex-shrink: 0;
+    transition: filter 140ms ease, transform 120ms ease;
   }
   .send-btn:hover { filter: brightness(1.08); }
+  .send-btn:active { transform: scale(0.96); }
 
-  /* Cards / Lists (Clipboard, Reminders, Settings) */
-  .scroll-pane { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  /* Cards / Lists */
+  .scroll-pane { flex: 1; overflow-y: auto; padding: 11px; display: flex; flex-direction: column; gap: 9px; }
   .pane-hdr { display: flex; align-items: center; justify-content: space-between; }
-  .pane-hdr h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); }
+  .pane-hdr h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.7px; color: var(--muted); }
   .btn-sm {
-    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border);
+    padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border);
     background: var(--card); color: var(--text); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    transition: border-color 140ms ease, filter 140ms ease, transform 110ms ease;
   }
   .btn-sm:hover { border-color: var(--accent); }
+  .btn-sm:active { transform: scale(0.96); }
   .btn-accent { background: var(--accent); color: var(--btn-fg); border-color: transparent; }
   .btn-danger { color: #FCA5A5; }
   .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 11px;
     display: flex; flex-direction: column; gap: 8px;
   }
   .item-card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px;
-    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 9px;
+    transition: border-color 140ms ease;
   }
   .item-card:hover { border-color: var(--accent); }
   .item-text { font-size: 12.5px; line-height: 1.4; word-break: break-word; white-space: pre-wrap; }
   .item-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
   .item-actions { display: flex; gap: 4px; flex-shrink: 0; }
-  .empty { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 12.5px; }
+  .empty { text-align: center; color: var(--muted); padding: 26px 12px; font-size: 12px; }
 
   /* Form controls */
   .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field label { font-size: 11px; color: var(--muted); font-weight: 600; }
   input[type="text"], input[type="password"], select {
-    width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--input); color: var(--text); font-size: 12.5px; outline: none;
+    width: 100%; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--input); color: var(--text); font-size: 12px; outline: none;
+    transition: border-color 140ms ease;
   }
   input[type="text"]:focus, input[type="password"]:focus, select:focus { border-color: var(--accent); }
   .swatches { display: flex; flex-wrap: wrap; gap: 7px; }
   .swatch {
-    width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
-    border: 2px solid transparent; transition: transform 120ms ease;
+    width: 22px; height: 22px; border-radius: 50%; cursor: pointer;
+    border: 2px solid transparent; transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease;
   }
-  .swatch:hover { transform: scale(1.12); }
+  .swatch:hover { transform: scale(1.14); }
   .swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--bg); }
-  .seg { display: flex; gap: 6px; }
+  .seg { display: flex; gap: 5px; }
   .seg button {
-    flex: 1; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--input); color: var(--sub); font-size: 12px; font-weight: 600; cursor: pointer;
+    flex: 1; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--input); color: var(--sub); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
   }
+  .seg button:hover { border-color: var(--accent); }
   .seg button.active { background: var(--accent); color: var(--btn-fg); border-color: transparent; }
 
   /* Toggle switch */
-  .toggle { position: relative; width: 38px; height: 21px; flex-shrink: 0; }
+  .toggle { position: relative; width: 36px; height: 20px; flex-shrink: 0; }
   .toggle input { opacity: 0; width: 0; height: 0; }
   .slider {
     position: absolute; inset: 0; border-radius: 999px; background: var(--border);
-    cursor: pointer; transition: background 140ms ease;
+    cursor: pointer; transition: background 160ms ease;
   }
   .slider::before {
-    content: ""; position: absolute; width: 15px; height: 15px; left: 3px; top: 3px;
-    border-radius: 50%; background: #fff; transition: transform 140ms ease;
+    content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px;
+    border-radius: 50%; background: #fff; transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .toggle input:checked + .slider { background: var(--accent); }
-  .toggle input:checked + .slider::before { transform: translateX(17px); }
+  .toggle input:checked + .slider::before { transform: translateX(16px); }
 
-  /* Browser toolbar (native child WebView2 mounts cleanly below this bar!) */
+  /* Browser toolbar (native child WebView2 mounts cleanly below 46+44 = 90px!) */
   .browser-bar {
-    height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 5px;
+    height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 4px;
     padding: 0 8px; background: var(--header); border-bottom: 1px solid var(--border);
   }
-  .browser-url { flex: 1; padding: 6px 9px !important; font-size: 12px !important; }
+  .browser-url { flex: 1; padding: 5px 9px !important; font-size: 12px !important; }
   .browser-host { flex: 1; background: var(--bg); }
-  .sec-title { font-size: 11px; font-weight: 700; letter-spacing: 0.7px; color: var(--muted); text-transform: uppercase; margin-top: 4px; }
+  .sec-title { font-size: 10.5px; font-weight: 700; letter-spacing: 0.7px; color: var(--muted); text-transform: uppercase; margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -240,13 +257,28 @@
       </span>
     </div>
     <div class="nav">
-      <button class="nav-btn active" data-tab="chat" title="Chat">💬</button>
-      <button class="nav-btn" data-tab="clipboard" title="Clipboard">📋</button>
-      <button class="nav-btn" data-tab="reminders" title="Reminders">⏰</button>
-      <button class="nav-btn" data-tab="browser" title="Browser">🌐</button>
-      <button class="nav-btn" data-tab="settings" title="Settings">⚙️</button>
-      <button class="nav-btn" id="pin-btn" title="Pin popup open">📌</button>
-      <button class="nav-btn" id="close-btn" title="Hide popup">✕</button>
+      <button class="nav-btn active" data-tab="chat" title="Chat">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button class="nav-btn" data-tab="clipboard" title="Clipboard">
+        <svg viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+      </button>
+      <button class="nav-btn" data-tab="reminders" title="Reminders">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg>
+      </button>
+      <button class="nav-btn" data-tab="browser" title="Browser">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+      </button>
+      <button class="nav-btn" data-tab="settings" title="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <span class="nav-sep"></span>
+      <button class="nav-btn" id="pin-btn" title="Pin popup open">
+        <svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1V4H8v2a1 1 0 0 1 1 1z"/></svg>
+      </button>
+      <button class="nav-btn" id="close-btn" title="Hide popup">
+        <svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
     </div>
   </div>
 
@@ -261,8 +293,12 @@
         <button class="btn-sm" id="attach-clear">Remove</button>
       </div>
       <div class="composer-wrap">
-        <button class="icon-btn" id="attach-btn" title="Attach document for Q&A">📎</button>
-        <button class="icon-btn" id="clear-chat-btn" title="Clear chat">🗑️</button>
+        <button class="icon-btn" id="attach-btn" title="Attach document for Q&A">
+          <svg viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <button class="icon-btn" id="clear-chat-btn" title="Clear chat">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
         <textarea class="input-box" id="chat-input" rows="1" placeholder="Ask Vector or type /help..."></textarea>
         <button class="send-btn" id="send-btn">Send</button>
       </div>
@@ -285,7 +321,7 @@
         <div class="card">
           <div class="row" style="gap:6px;">
             <input type="text" id="rem-msg" placeholder="Remind me to..." style="flex:1;" />
-            <input type="text" id="rem-time" placeholder="10m / 3:30pm" style="width:110px;" />
+            <input type="text" id="rem-time" placeholder="10m / 3:30pm" style="width:105px;" />
             <button class="btn-sm btn-accent" id="rem-add-btn">Add</button>
           </div>
         </div>
@@ -314,7 +350,7 @@
         <div class="card">
           <div class="row">
             <span>Theme Mode</span>
-            <div class="seg" style="width:160px;">
+            <div class="seg" style="width:150px;">
               <button id="mode-dark" data-mode="dark">Dark</button>
               <button id="mode-light" data-mode="light">Light</button>
             </div>
@@ -324,10 +360,10 @@
             <div class="swatches" id="swatches"></div>
           </div>
           <div class="row" style="gap:6px;">
-            <input type="text" id="custom-hex" placeholder="#38BDF8" style="width:110px;" />
+            <input type="text" id="custom-hex" placeholder="#38BDF8" style="width:100px;" />
             <button class="btn-sm" id="apply-hex-btn">Apply Hex</button>
             <span style="flex:1;"></span>
-            <span style="font-size:12px;">RGB Mode</span>
+            <span style="font-size:12px;">RGB</span>
             <label class="toggle"><input type="checkbox" id="set-rgb" /><span class="slider"></span></label>
           </div>
           <div class="field">
@@ -340,12 +376,13 @@
           </div>
           <div class="row">
             <span>Transition Speed</span>
-            <select id="set-transition" style="width:140px;">
+            <select id="set-transition" style="width:145px;">
               <option value="0">Instant (0ms)</option>
               <option value="160">Fast (160ms)</option>
               <option value="280">Normal (280ms)</option>
               <option value="420">Smooth (420ms)</option>
               <option value="600">Slow (600ms)</option>
+              <option value="1000">Relaxed (1000ms)</option>
             </select>
           </div>
         </div>
@@ -385,7 +422,7 @@
         <div class="card">
           <div class="row">
             <span>Global Summon Hotkey</span>
-            <select id="set-hotkey" style="width:140px;">
+            <select id="set-hotkey" style="width:135px;">
               <option value="ctrl+shift+a">Ctrl+Shift+A</option>
               <option value="alt+space">Alt+Space</option>
               <option value="ctrl+alt+a">Ctrl+Alt+A</option>
@@ -398,7 +435,7 @@
           <div class="row">
             <span>Notification Sound</span>
             <div style="display:flex;gap:5px;align-items:center;">
-              <select id="set-sound" style="width:105px;">
+              <select id="set-sound" style="width:100px;">
                 <option value="chime">Chime</option>
                 <option value="bell">Bell</option>
                 <option value="marimba">Marimba</option>
@@ -409,11 +446,11 @@
           </div>
           <div class="row">
             <span>Volume (<span id="vol-val">70</span>%)</span>
-            <input type="range" id="set-vol" min="0" max="100" value="70" style="width:140px;" />
+            <input type="range" id="set-vol" min="0" max="100" value="70" style="width:130px;" />
           </div>
           <div class="row"><span>Start with Windows</span><label class="toggle"><input type="checkbox" id="set-startup" /><span class="slider"></span></label></div>
           <div class="row">
-            <button class="btn-sm" id="shortcut-btn">Create Desktop Shortcut</button>
+            <button class="btn-sm" id="shortcut-btn">Desktop Shortcut</button>
             <button class="btn-sm btn-accent" id="save-settings-btn">Save Settings</button>
           </div>
         </div>
@@ -422,7 +459,7 @@
         <div class="card">
           <div class="row">
             <span style="font-size:11.5px;color:var(--muted);">Drop <code>.rhai</code> files into <code>plugins/</code></span>
-            <button class="btn-sm" id="reload-plugins-btn">Reload Plugins</button>
+            <button class="btn-sm" id="reload-plugins-btn">Reload</button>
           </div>
           <div id="plugin-list" style="display:flex;flex-direction:column;gap:6px;"></div>
         </div>
@@ -430,9 +467,9 @@
         <div class="sec-title">About & Updates</div>
         <div class="card">
           <div class="row">
-            <span id="version-lbl" style="font-weight:700;">Vector v1.0.0 (Rust)</span>
+            <span id="version-lbl" style="font-weight:700;">Vector v1.0.3 (Rust)</span>
             <div style="display:flex;gap:6px;">
-              <button class="btn-sm" id="check-update-btn">Check Update</button>
+              <button class="btn-sm" id="check-update-btn">Check</button>
               <button class="btn-sm btn-accent" id="apply-update-btn">Update</button>
             </div>
           </div>
@@ -474,6 +511,7 @@ document.addEventListener('mouseleave', () => send('popup_leave'));
 
 // Tab switching
 const switchTab = (tab) => {
+  if (state.tab === tab) return;
   state.tab = tab;
   document.querySelectorAll('.nav-btn[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + tab));
@@ -525,7 +563,7 @@ const submitChat = () => {
   state.history.push(text);
   state.histPos = state.history.length;
   chatInput.value = '';
-  chatInput.style.height = '34px';
+  chatInput.style.height = '32px';
   slashPopup.classList.remove('open');
   send('chat_send', { text, attached_path: state.attachedPath });
   if (state.attachedPath) {
@@ -535,8 +573,8 @@ const submitChat = () => {
 };
 
 chatInput.addEventListener('input', () => {
-  chatInput.style.height = '34px';
-  chatInput.style.height = Math.min(96, chatInput.scrollHeight) + 'px';
+  chatInput.style.height = '32px';
+  chatInput.style.height = Math.min(92, chatInput.scrollHeight) + 'px';
   updateSlashPopup();
 });
 chatInput.addEventListener('keydown', (e) => {
@@ -596,14 +634,23 @@ document.getElementById('br-url').addEventListener('keydown', (e) => {
 });
 
 // Settings controls
+const TRANSITION_OPTIONS = [0, 160, 280, 420, 600, 1000];
+const snapTransition = (ms) => {
+  const n = Number(ms);
+  if (!Number.isFinite(n)) return 280;
+  return TRANSITION_OPTIONS.reduce((best, cur) => Math.abs(cur - n) < Math.abs(best - n) ? cur : best, 280);
+};
+
 const collectAndSaveSettings = () => {
+  const rawTr = document.getElementById('set-transition').value;
+  const parsedTr = Number.isFinite(parseInt(rawTr, 10)) ? parseInt(rawTr, 10) : (state.config.transition_duration_ms ?? 280);
   const payload = {
     ui_mode: state.config.ui_mode || 'dark',
     theme_color: state.config.theme_color || 'blue',
     custom_color_hex: document.getElementById('custom-hex').value.trim(),
     rgb_mode: document.getElementById('set-rgb').checked,
     popup_size: state.config.popup_size || 'small',
-    transition_duration_ms: parseInt(document.getElementById('set-transition').value, 10) || 0,
+    transition_duration_ms: parsedTr,
     ai_mode: state.config.ai_mode || 'hybrid',
     llm_provider: document.getElementById('set-provider').value,
     llm_url: document.getElementById('set-url').value.trim(),
@@ -634,6 +681,7 @@ document.querySelectorAll('#aimode-seg button').forEach(b => b.addEventListener(
 }));
 document.getElementById('apply-hex-btn').addEventListener('click', () => {
   state.config.theme_color = 'custom';
+  document.getElementById('set-rgb').checked = false;
   collectAndSaveSettings();
 });
 document.getElementById('set-rgb').addEventListener('change', collectAndSaveSettings);
@@ -792,7 +840,7 @@ window.__vectorUI = {
     renderClips(data.clips);
     renderReminders(data.reminders);
     renderPlugins(data.plugins);
-    document.getElementById('version-lbl').textContent = 'Vector ' + (data.version || 'v1.0.0') + ' (Rust)';
+    document.getElementById('version-lbl').textContent = 'Vector ' + (data.version || 'v1.0.3') + ' (Rust)';
     this.syncSettingsForm(state.config);
   },
   applyTheme(t) {
@@ -821,7 +869,7 @@ window.__vectorUI = {
     document.querySelectorAll('#aimode-seg button').forEach(b => b.classList.toggle('active', b.dataset.aimode === (c.ai_mode || 'hybrid')));
     document.getElementById('custom-hex').value = c.custom_color_hex || '';
     document.getElementById('set-rgb').checked = !!c.rgb_mode;
-    document.getElementById('set-transition').value = String(c.transition_duration_ms ?? 280);
+    document.getElementById('set-transition').value = String(snapTransition(c.transition_duration_ms ?? 280));
     document.getElementById('set-provider').value = c.llm_provider || 'ollama';
     document.getElementById('set-url').value = c.llm_url || '';
     document.getElementById('set-model').value = c.llm_model || '';
@@ -868,7 +916,7 @@ window.__vectorUI = {
   setBrowserUrl(url) { document.getElementById('br-url').value = url || ''; },
   setAttachedFile(path, name) {
     state.attachedPath = path || '';
-    document.getElementById('attach-name').textContent = '📎 ' + (name || '');
+    document.getElementById('attach-name').textContent = name || '';
     document.getElementById('attach-bar').classList.toggle('open', !!path);
   },
   setDetectStatus(msg, detected) {

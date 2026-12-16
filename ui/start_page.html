@@ -25,32 +25,36 @@
   body {
     height: 100vh;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 24px;
+    padding: 20px;
     background: radial-gradient(circle at 50% 18%, var(--glow) 0%, var(--bg) 62%);
+    transition: background 220ms ease, color 180ms ease;
   }
-  .wrap { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .wrap { width: 100%; max-width: 390px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
   .brand { display: flex; align-items: center; gap: 10px; }
-  .brand svg { width: 32px; height: 32px; filter: drop-shadow(0 4px 14px var(--glow)); }
-  .brand h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+  .brand svg { width: 30px; height: 30px; filter: drop-shadow(0 4px 14px var(--glow)); }
+  .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
   .search-form { width: 100%; display: flex; gap: 8px; }
   .search-input {
-    flex: 1; padding: 11px 14px; border-radius: 12px;
+    flex: 1; padding: 10px 13px; border-radius: 11px;
     border: 1px solid var(--border); background: var(--card); color: var(--text);
-    font-size: 13px; outline: none; transition: border-color 140ms ease;
+    font-size: 13px; outline: none; transition: border-color 150ms ease, background 150ms ease;
   }
   .search-input:focus { border-color: var(--accent); }
   .search-btn {
-    padding: 0 16px; border-radius: 12px; border: none; cursor: pointer;
+    padding: 0 15px; border-radius: 11px; border: none; cursor: pointer;
     background: var(--accent); color: var(--btn-fg); font-weight: 700; font-size: 13px;
+    transition: filter 140ms ease, transform 120ms ease;
   }
+  .search-btn:hover { filter: brightness(1.08); }
+  .search-btn:active { transform: scale(0.97); }
   .tiles { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .tile {
     text-decoration: none; color: var(--text); background: var(--card);
     border: 1px solid var(--border); border-radius: 10px;
-    padding: 10px 8px; text-align: center; font-size: 12px; font-weight: 600;
-    transition: border-color 140ms ease, transform 140ms ease;
+    padding: 9px 8px; text-align: center; font-size: 12px; font-weight: 600;
+    transition: border-color 150ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 150ms ease;
   }
-  .tile:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .tile:hover { border-color: var(--accent); transform: translateY(-2px); }
   .sub { font-size: 11px; color: var(--muted); }
 </style>
 </head>
@@ -85,6 +89,24 @@
     else if (!val.includes(' ') && val.includes('.')) location.href = 'https://' + val;
     else location.href = 'https://www.google.com/search?q=' + encodeURIComponent(val);
   });
+
+  window.__vectorStartPage = {
+    applyTheme(t) {
+      if (!t) return;
+      const r = document.documentElement.style;
+      r.setProperty('--bg', t.bg_panel);
+      r.setProperty('--card', t.bg_card);
+      r.setProperty('--border', t.border);
+      r.setProperty('--text', t.text_main);
+      r.setProperty('--muted', t.text_muted);
+      r.setProperty('--accent', t.accent);
+      r.setProperty('--accent-light', t.accent_light);
+      r.setProperty('--btn-fg', t.btn_fg);
+      const rgb = t.rgb || [56, 189, 248];
+      const alpha = t.is_light ? 0.14 : 0.18;
+      r.setProperty('--glow', `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`);
+    }
+  };
 </script>
 </body>
 </html>

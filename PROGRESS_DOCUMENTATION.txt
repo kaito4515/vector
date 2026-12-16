@@ -1,7 +1,7 @@
 ================================================================================
                         VECTOR — LOCAL DESKTOP AI AGENT
                            PROGRESS DOCUMENTATION
-                   Current Version: v1.0.2 | Updated: 2026-12-14
+                   Current Version: v1.0.3 | Updated: 2026-12-16
 ================================================================================
 
 1. OVERVIEW
@@ -779,3 +779,27 @@ v1.0.2 (2026-12-14) — Bottom-Right Dock Anchor & Compact Widget Sizing
   composer is never clipped on 125%-150% DPI screens.
 - Verified 16/16 Rust unit tests passing with zero warnings and uploaded the
   updated standalone `vector.exe` to GitHub Release `v1.0.2`.
+
+
+v1.0.3 (2026-12-16) — Popup Resize/Position Fixes, 60fps Animations & Visual Polish
+--------------------------------------------------------------------------------
+- Fixed popup only moving instead of resizing when changing Small/Medium/Big or
+  switching to the Browser tab by enabling programmatic resizing on `popup_win`
+  (`with_resizable(true)` + `WS_POPUP`) and syncing `SetWindowPos` + physical-
+  pixel `popup_wv.set_bounds()` / `browser_wv.set_bounds()` atomically.
+- Fixed popup misaligning away from the dock by computing popup coordinates
+  directly from `dock_win`'s unified DPI scale and actual bottom-right dock rect
+  (`x = dock.x + dock.w - pw`, `y = dock.y - ph - gap`).
+- Implemented true 60fps hardware-composited animations (`PopupAnim::Opening`,
+  `Closing`, and `Morphing`) driven via `ControlFlow::WaitUntil(16ms)` only
+  while animating (0% idle CPU), honoring `transition_duration_ms`.
+- Fixed 7 additional visual & UX bugs: eliminated WebView2 white flash via
+  `with_background_color()` / `set_background_color()`, synced Dark/Light &
+  accent/RGB live onto the Browser Start Page, updated Browser URL bar live on
+  link clicks via `with_navigation_handler()`, replaced blurry emoji nav icons
+  with crisp monochrome inline SVGs, removed duplicate inner CSS borders against
+  Win11 DWM rounded corners, prevented header status pill overflow, fixed
+  `1000ms` transition dropdown wiping to `0ms`, and added a hover bridge
+  corridor between dock and popup.
+- Verified 16/16 Rust unit tests passing with zero warnings and uploaded
+  standalone `vector.exe` to GitHub Release `v1.0.3`.

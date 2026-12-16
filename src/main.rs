@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use store::{parse_due_time, LocalStore};
-use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
@@ -44,6 +44,7 @@ const START_PAGE_HTML: &str = include_str!("../ui/start_page.html");
 
 const DOCK_W: i32 = 88;
 const DOCK_H: i32 = 26;
+const BROWSER_TOP_LOGICAL: f64 = 90.0; // 46px header + 44px browser toolbar
 
 #[derive(Debug)]
 enum AppEvent {
@@ -54,12 +55,72 @@ enum AppEvent {
     ClearChat,
     RefreshData,
     OpenBrowserTab(String),
+    BrowserUrlChanged(String),
     Notify { title: String, message: String },
     SetAttachedFile { path: String, name: String },
     DetectResult { msg: String, detected: Option<Value> },
     UpdateResult(String),
     TimerTick,
     Exit,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BoxRect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+#[derive(Debug, Clone)]
+enum PopupAnim {
+    Opening {
+        start: Instant,
+        dur_ms: u64,
+        target: BoxRect,
+        slide_px: i32,
+        show_browser_after: bool,
+    },
+    Closing {
+        start: Instant,
+        dur_ms: u64,
+        from: BoxRect,
+        slide_px: i32,
+    },
+    Morphing {
+        start: Instant,
+        dur_ms: u64,
+        from: BoxRect,
+        to: BoxRect,
+        show_browser_after: bool,
+    },
+}
+
+fn smootherstep(t: f64) -> f64 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+fn ease_out_cubic(t: f64) -> f64 {
+    let x = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - x * x * x
+}
+
+fn ease_in_quad(t: f64) -> f64 {
+    let x = t.clamp(0.0, 1.0);
+    x * x
+}
+
+fn lerp_i32(a: i32, b: i32, t: f64) -> i32 {
+    (a as f64 + (b - a) as f64 * t).round() as i32
+}
+
+fn bg_rgba_for_mode(ui_mode: &str) -> (u8, u8, u8, u8) {
+    if ui_mode == "light" {
+        (248, 250, 252, 255)
+    } else {
+        (13, 17, 23, 255)
+    }
 }
 
 fn build_theme_json(cfg: &AgentConfig, override_rgb: Option<(u8, u8, u8)>) -> Value {
@@ -73,6 +134,7 @@ fn build_theme_json(cfg: &AgentConfig, override_rgb: Option<(u8, u8, u8)>) -> Va
     let light = cfg.ui_mode == "light";
     if light {
         json!({
+            "is_light": true,
             "bg_dock": "#F8FAFC",
             "bg_dock_hover": "#EEF2F6",
             "bg_panel": "#F8FAFC",
@@ -93,6 +155,7 @@ fn build_theme_json(cfg: &AgentConfig, override_rgb: Option<(u8, u8, u8)>) -> Va
         })
     } else {
         json!({
+            "is_light": false,
             "bg_dock": "#0D1117",
             "bg_dock_hover": "#161B22",
             "bg_panel": "#0D1117",
@@ -138,7 +201,7 @@ fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
     )
 }
 
-fn compute_dock_pos(scale: f64) -> (i32, i32, i32, i32) {
+fn compute_dock_rect(scale: f64) -> BoxRect {
     // Always anchor cleanly in the bottom-right corner of the desktop work area
     // (automatically clears bottom, right, left, or top Windows taskbars!).
     let (wl, wt, wr, wb) = win32::get_work_area();
@@ -148,10 +211,10 @@ fn compute_dock_pos(scale: f64) -> (i32, i32, i32, i32) {
     let margin_y = (10.0 * scale).round() as i32;
     let x = (wr - dw - margin_x).max(wl + 8);
     let y = (wb - dh - margin_y).max(wt + 8);
-    (x, y, dw, dh)
+    BoxRect { x, y, w: dw, h: dh }
 }
 
-fn compute_popup_rect(cfg: &AgentConfig, tab: &str, scale: f64) -> (i32, i32, i32, i32) {
+fn compute_popup_rect(cfg: &AgentConfig, tab: &str, dock: BoxRect, scale: f64) -> BoxRect {
     let preset = get_popup_size_preset(&cfg.popup_size);
     let log_w = if tab == "browser" {
         preset.browser_width
@@ -159,24 +222,99 @@ fn compute_popup_rect(cfg: &AgentConfig, tab: &str, scale: f64) -> (i32, i32, i3
         preset.width
     };
     let log_h = preset.height;
-    let (wl, wt, wr, wb) = win32::get_work_area();
-    let (dx, dy, dw, _) = compute_dock_pos(scale);
+    let (wl, wt, wr, _wb) = win32::get_work_area();
     let gap = (8.0 * scale).round() as i32;
     let margin = (10.0 * scale).round() as i32;
 
     let max_w = (wr - wl - margin * 2).max(260);
-    let max_h = (dy - wt - gap - margin).max(260);
+    let max_h = (dock.y - wt - gap - margin).max(260);
     let pw = ((log_w as f64 * scale).round() as i32).min(max_w);
     let ph = ((log_h as f64 * scale).round() as i32).min(max_h);
 
-    let x = (dx + dw - pw).clamp(wl + margin, (wr - pw - margin).max(wl + margin));
-    let y = (dy - ph - gap).max(wt + margin);
-    let _ = wb;
-    (x, y, pw, ph)
+    // Pin right edge flush with the dock's right edge and bottom edge directly above the dock!
+    let x = (dock.x + dock.w - pw).clamp(wl + margin, (wr - pw - margin).max(wl + margin));
+    let y = (dock.y - ph - gap).max(wt + margin);
+    BoxRect { x, y, w: pw, h: ph }
+}
+
+/// Atomically position + resize `dock_win` AND sync `dock_wv` WebView2 bounds in physical pixels.
+fn apply_dock_bounds(dock_hwnd: isize, dock_wv: &WebView, r: BoxRect) {
+    win32::set_window_bounds_topmost(dock_hwnd, r.x, r.y, r.w, r.h);
+    let _ = dock_wv.set_bounds(Rect {
+        position: PhysicalPosition::new(0, 0).into(),
+        size: PhysicalSize::new(r.w.max(10) as u32, r.h.max(10) as u32).into(),
+    });
+}
+
+/// Atomically position + resize `popup_win` AND sync BOTH `popup_wv` and `browser_wv` in physical pixels!
+/// This guarantees changing Small/Medium/Big or switching to Browser actually resizes the window
+/// AND its WebView2 surfaces cleanly with zero drift or half-resized clipping.
+fn apply_popup_bounds(
+    popup_hwnd: isize,
+    popup_wv: &WebView,
+    browser_wv: &WebView,
+    r: BoxRect,
+    scale: f64,
+    show_browser: bool,
+) {
+    win32::set_window_bounds_topmost(popup_hwnd, r.x, r.y, r.w, r.h);
+    let _ = popup_wv.set_bounds(Rect {
+        position: PhysicalPosition::new(0, 0).into(),
+        size: PhysicalSize::new(r.w.max(40) as u32, r.h.max(40) as u32).into(),
+    });
+    let top_px = (BROWSER_TOP_LOGICAL * scale).round() as i32;
+    let bh = (r.h - top_px).max(40);
+    let _ = browser_wv.set_bounds(Rect {
+        position: PhysicalPosition::new(0, top_px).into(),
+        size: PhysicalSize::new(r.w.max(40) as u32, bh as u32).into(),
+    });
+    let _ = browser_wv.set_visible(show_browser);
 }
 
 fn eval_js(wv: &WebView, script: &str) {
     let _ = wv.evaluate_script(script);
+}
+
+fn sync_all_themes(
+    cfg: &AgentConfig,
+    override_rgb: Option<(u8, u8, u8)>,
+    dock_hwnd: isize,
+    popup_hwnd: isize,
+    dock_wv: &WebView,
+    popup_wv: &WebView,
+    browser_wv: &WebView,
+    browser_on_start_page: bool,
+    sync_settings_form: bool,
+) {
+    let theme = build_theme_json(cfg, override_rgb);
+    let ts = serde_json::to_string(&theme).unwrap_or_default();
+    let border_rgb = override_rgb.unwrap_or_else(|| cfg.get_palette().rgb);
+
+    if override_rgb.is_none() {
+        let bg = bg_rgba_for_mode(&cfg.ui_mode);
+        let _ = dock_wv.set_background_color(bg);
+        let _ = popup_wv.set_background_color(bg);
+        let _ = browser_wv.set_background_color(bg);
+        win32::apply_win11_rounded_corners(dock_hwnd, Some(border_rgb));
+        win32::apply_win11_rounded_corners(popup_hwnd, Some(border_rgb));
+    }
+
+    eval_js(dock_wv, &format!("window.__vectorDock && window.__vectorDock.applyTheme({ts});"));
+    if sync_settings_form {
+        let cs = serde_json::to_string(cfg).unwrap_or_default();
+        eval_js(
+            popup_wv,
+            &format!("if(window.__vectorUI){{window.__vectorUI.applyTheme({ts});window.__vectorUI.syncSettingsForm({cs});}}"),
+        );
+    } else {
+        eval_js(popup_wv, &format!("window.__vectorUI && window.__vectorUI.applyTheme({ts});"));
+    }
+    if browser_on_start_page {
+        eval_js(
+            browser_wv,
+            &format!("window.__vectorStartPage && window.__vectorStartPage.applyTheme({ts});"),
+        );
+    }
 }
 
 fn all_slash_commands_json(plugins: &PluginManager) -> Vec<Value> {
@@ -207,16 +345,12 @@ fn reminders_json(store: &LocalStore) -> Vec<Value> {
         .collect()
 }
 
-fn apply_browser_bounds(browser_wv: &WebView, popup: &Window, visible: bool) {
-    let scale = popup.scale_factor();
-    let size = popup.inner_size();
-    let log_w = (size.width as f64 / scale).round().max(100.0);
-    let log_h = (size.height as f64 / scale).round().max(160.0);
-    let _ = browser_wv.set_bounds(Rect {
-        position: LogicalPosition::new(1.0, 92.0).into(),
-        size: LogicalSize::new((log_w - 2.0).max(50.0), (log_h - 93.0).max(50.0)).into(),
-    });
-    let _ = browser_wv.set_visible(visible);
+fn effective_anim_ms(cfg: &AgentConfig, factor: f64, max_ms: u64) -> u64 {
+    let base = cfg.transition_duration_ms.clamp(0, 1000) as f64;
+    if base <= 0.0 {
+        return 0;
+    }
+    ((base * factor).round() as u64).clamp(90, max_ms)
 }
 
 fn main() {
@@ -232,6 +366,7 @@ fn main() {
     }
 
     let init_cfg = config.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let init_bg = bg_rgba_for_mode(&init_cfg.ui_mode);
     let cursor = Arc::new(GhostCursor::start(init_cfg.get_palette().rgb, init_cfg.hide_on_idle));
     let replay: Arc<Mutex<Option<ReplayBuffer>>> = Arc::new(Mutex::new(
         if init_cfg.replay_buffer_enabled {
@@ -247,12 +382,12 @@ fn main() {
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy: EventLoopProxy<AppEvent> = event_loop.create_proxy();
 
-    // 1. Floating Dock Window
+    // 1. Floating Dock Window (starts at exact bottom-right work-area anchor)
     let dock_win = WindowBuilder::new()
         .with_title("Vector Dock")
         .with_decorations(false)
         .with_always_on_top(true)
-        .with_resizable(false)
+        .with_resizable(true)
         .with_inner_size(LogicalSize::new(DOCK_W as f64, DOCK_H as f64))
         .build(&event_loop)
         .expect("Failed to create dock window");
@@ -260,40 +395,44 @@ fn main() {
     win32::make_window_toolwindow(dock_hwnd);
     win32::apply_win11_rounded_corners(dock_hwnd, Some(init_cfg.get_palette().rgb));
     let scale = dock_win.scale_factor();
-    let (dx, dy, dw, dh) = compute_dock_pos(scale);
-    win32::set_window_bounds_topmost(dock_hwnd, dx, dy, dw, dh);
+    let mut cur_dock_rect = compute_dock_rect(scale);
+    win32::set_window_bounds_topmost(dock_hwnd, cur_dock_rect.x, cur_dock_rect.y, cur_dock_rect.w, cur_dock_rect.h);
 
-    // 2. Main Popup Window (starts hidden)
-    let (px, py, pw, ph) = compute_popup_rect(&init_cfg, "chat", scale);
+    // 2. Main Popup Window (resizable=true for programmatic resizing; WS_POPUP strips OS borders!)
+    let mut cur_popup_rect = compute_popup_rect(&init_cfg, "chat", cur_dock_rect, scale);
     let popup_win = WindowBuilder::new()
         .with_title("Vector")
         .with_decorations(false)
         .with_always_on_top(true)
-        .with_resizable(false)
+        .with_resizable(true)
         .with_visible(false)
-        .with_inner_size(PhysicalSize::new(pw as u32, ph as u32))
-        .with_position(PhysicalPosition::new(px, py))
+        .with_inner_size(PhysicalSize::new(cur_popup_rect.w as u32, cur_popup_rect.h as u32))
+        .with_position(PhysicalPosition::new(cur_popup_rect.x, cur_popup_rect.y))
         .build(&event_loop)
         .expect("Failed to create popup window");
     let popup_hwnd = popup_win.hwnd();
     win32::make_window_toolwindow(popup_hwnd);
     win32::apply_win11_rounded_corners(popup_hwnd, Some(init_cfg.get_palette().rgb));
+    win32::set_window_alpha(popup_hwnd, 1.0);
 
-    // 3. Separate WebView2 contexts (UI profile vs Browser profile)
+    // 3. Separate WebView2 contexts (UI profile vs Browser profile) with matching dark/light bg (zero white flash!)
     let mut ui_ctx = WebContext::new(Some(app_data_dir().join(".vector_ui_profile")));
     let mut browser_ctx = WebContext::new(Some(app_data_dir().join(".vector_browser_profile")));
 
     let proxy_dock = proxy.clone();
     let dock_wv = WebViewBuilder::with_web_context(&mut ui_ctx)
+        .with_background_color(init_bg)
         .with_html(DOCK_HTML)
         .with_ipc_handler(move |req| {
             let _ = proxy_dock.send_event(AppEvent::IpcMessage(req.body().to_string()));
         })
         .build(&dock_win)
         .expect("Failed to initialize dock WebView2");
+    apply_dock_bounds(dock_hwnd, &dock_wv, cur_dock_rect);
 
     let proxy_popup = proxy.clone();
     let popup_wv = WebViewBuilder::with_web_context(&mut ui_ctx)
+        .with_background_color(init_bg)
         .with_html(POPUP_HTML)
         .with_ipc_handler(move |req| {
             let _ = proxy_popup.send_event(AppEvent::IpcMessage(req.body().to_string()));
@@ -301,15 +440,23 @@ fn main() {
         .build(&popup_win)
         .expect("Failed to initialize popup WebView2");
 
+    let proxy_br = proxy.clone();
     let browser_wv = WebViewBuilder::with_web_context(&mut browser_ctx)
+        .with_background_color(init_bg)
         .with_html(START_PAGE_HTML)
         .with_visible(false)
+        .with_navigation_handler(move |url| {
+            let _ = proxy_br.send_event(AppEvent::BrowserUrlChanged(url));
+            true
+        })
         .with_bounds(Rect {
-            position: LogicalPosition::new(1.0, 92.0).into(),
-            size: LogicalSize::new(380.0, 400.0).into(),
+            position: PhysicalPosition::new(0, (BROWSER_TOP_LOGICAL * scale).round() as i32).into(),
+            size: PhysicalSize::new(cur_popup_rect.w as u32, (cur_popup_rect.h - 90).max(40) as u32).into(),
         })
         .build_as_child(&popup_win)
         .expect("Failed to initialize embedded browser WebView2");
+
+    apply_popup_bounds(popup_hwnd, &popup_wv, &browser_wv, cur_popup_rect, scale, false);
 
     // 4. Global hotkey
     let hotkey_handle: Arc<Mutex<Option<win32::GlobalHotkeyHandle>>> = Arc::new(Mutex::new(None));
@@ -320,7 +467,7 @@ fn main() {
         });
     }
 
-    // 5. Background scheduler thread (clipboard watcher, due reminders, UI timer ticks)
+    // 5. Background scheduler thread (clipboard watcher, due reminders, hover/dock sync ticks)
     let bg_stop = Arc::new(AtomicBool::new(false));
     {
         let stop_c = bg_stop.clone();
@@ -331,12 +478,12 @@ fn main() {
             let mut last_clip = String::new();
             let mut tick_count = 0u64;
             while !stop_c.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(120));
+                thread::sleep(Duration::from_millis(80));
                 tick_count += 1;
                 let _ = proxy_c.send_event(AppEvent::TimerTick);
 
                 // Every ~1s: check due reminders & clipboard
-                if tick_count % 8 == 0 {
+                if tick_count % 12 == 0 {
                     let due = store_c.pop_due_reminders();
                     if !due.is_empty() {
                         for r in due {
@@ -370,16 +517,17 @@ fn main() {
         });
     }
 
-    // Runtime UI state
+    // Runtime UI & animation state
     let mut popup_open = false;
     let mut pinned = false;
     let mut active_tab = "chat".to_string();
+    let mut browser_on_start_page = true;
     let mut browser_zoom = 1.0_f64;
     let mut hovering_dock = false;
-    let mut hovering_popup = false;
     let mut hover_open_since: Option<Instant> = None;
     let mut hover_close_since: Option<Instant> = None;
     let mut rgb_hue = 200.0_f64;
+    let mut popup_anim: Option<PopupAnim> = None;
     let active_cancel: Arc<Mutex<Arc<AtomicBool>>> = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
     let working_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
@@ -437,19 +585,202 @@ fn main() {
         }
     };
 
-    event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+    // Helper closures to start silky 60fps open, close, and resize/tab morph animations!
+    let start_open_popup = move |cfg: &AgentConfig,
+                            tab: &str,
+                            dock: BoxRect,
+                            scale: f64,
+                            pin_after: bool,
+                            popup_win: &Window,
+                            popup_wv: &WebView,
+                            browser_wv: &WebView,
+                            popup_open: &mut bool,
+                            pinned: &mut bool,
+                            cur_rect: &mut BoxRect,
+                            anim: &mut Option<PopupAnim>| {
+        let target = compute_popup_rect(cfg, tab, dock, scale);
+        let dur_ms = effective_anim_ms(cfg, 0.72, 340);
+        let show_br = tab == "browser";
+        *popup_open = true;
+        *pinned = pin_after;
+        eval_js(
+            popup_wv,
+            &format!(
+                "window.__vectorUI && window.__vectorUI.setPinned({});",
+                if pin_after { "true" } else { "false" }
+            ),
+        );
 
+        if dur_ms == 0 {
+            *anim = None;
+            *cur_rect = target;
+            win32::set_window_alpha(popup_hwnd, 1.0);
+            apply_popup_bounds(popup_hwnd, popup_wv, browser_wv, target, scale, show_br);
+            popup_win.set_visible(true);
+            win32::keep_window_topmost(popup_hwnd);
+            if pin_after {
+                popup_win.set_focus();
+                eval_js(popup_wv, "window.__vectorUI && window.__vectorUI.focusInput();");
+            }
+        } else {
+            let slide_px = (14.0 * scale).round() as i32;
+            let start_rect = BoxRect {
+                x: target.x,
+                y: target.y + slide_px,
+                w: target.w,
+                h: target.h,
+            };
+            *cur_rect = start_rect;
+            win32::set_window_alpha(popup_hwnd, 0.0);
+            apply_popup_bounds(popup_hwnd, popup_wv, browser_wv, start_rect, scale, false);
+            popup_win.set_visible(true);
+            win32::keep_window_topmost(popup_hwnd);
+            if pin_after {
+                popup_win.set_focus();
+                eval_js(popup_wv, "window.__vectorUI && window.__vectorUI.focusInput();");
+            }
+            *anim = Some(PopupAnim::Opening {
+                start: Instant::now(),
+                dur_ms,
+                target,
+                slide_px,
+                show_browser_after: show_br,
+            });
+        }
+    };
+
+    let start_close_popup = move |cfg: &AgentConfig,
+                             scale: f64,
+                             popup_win: &Window,
+                             popup_wv: &WebView,
+                             browser_wv: &WebView,
+                             popup_open: &mut bool,
+                             pinned: &mut bool,
+                             cur_rect: BoxRect,
+                             anim: &mut Option<PopupAnim>| {
+        *pinned = false;
+        eval_js(popup_wv, "window.__vectorUI && window.__vectorUI.setPinned(false);");
+        let _ = browser_wv.set_visible(false);
+        let dur_ms = effective_anim_ms(cfg, 0.55, 240);
+        if dur_ms == 0 || !*popup_open {
+            *anim = None;
+            *popup_open = false;
+            popup_win.set_visible(false);
+            win32::set_window_alpha(popup_hwnd, 1.0);
+        } else {
+            *popup_open = false;
+            let slide_px = (12.0 * scale).round() as i32;
+            *anim = Some(PopupAnim::Closing {
+                start: Instant::now(),
+                dur_ms,
+                from: cur_rect,
+                slide_px,
+            });
+        }
+    };
+
+    let start_morph_popup = move |cfg: &AgentConfig,
+                             tab: &str,
+                             dock: BoxRect,
+                             scale: f64,
+                             popup_wv: &WebView,
+                             browser_wv: &WebView,
+                             cur_rect: &mut BoxRect,
+                             anim: &mut Option<PopupAnim>| {
+        let to = compute_popup_rect(cfg, tab, dock, scale);
+        let show_br = tab == "browser";
+        let same = (cur_rect.x - to.x).abs() <= 1
+            && (cur_rect.y - to.y).abs() <= 1
+            && (cur_rect.w - to.w).abs() <= 1
+            && (cur_rect.h - to.h).abs() <= 1;
+        let dur_ms = effective_anim_ms(cfg, 0.85, 380);
+        if same || dur_ms == 0 {
+            *anim = None;
+            *cur_rect = to;
+            apply_popup_bounds(popup_hwnd, popup_wv, browser_wv, to, scale, show_br);
+        } else {
+            // Hide child browser during width morph so it glides cleanly without edge artifacts
+            if !show_br {
+                let _ = browser_wv.set_visible(false);
+            }
+            *anim = Some(PopupAnim::Morphing {
+                start: Instant::now(),
+                dur_ms,
+                from: *cur_rect,
+                to,
+                show_browser_after: show_br,
+            });
+        }
+    };
+
+    event_loop.run(move |event, _, control_flow| {
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                // Hide instead of terminating when close is triggered on popup
-                popup_win.set_visible(false);
-                let _ = browser_wv.set_visible(false);
-                popup_open = false;
-                pinned = false;
+                let cfg = config.lock().unwrap().clone();
+                let s = dock_win.scale_factor();
+                start_close_popup(
+                    &cfg, s, &popup_win, &popup_wv, &browser_wv,
+                    &mut popup_open, &mut pinned, cur_popup_rect, &mut popup_anim,
+                );
+            }
+            Event::MainEventsCleared => {
+                // Step active 60fps window animations cleanly
+                if let Some(active) = popup_anim.clone() {
+                    let s = dock_win.scale_factor();
+                    match active {
+                        PopupAnim::Opening { start, dur_ms, target, slide_px, show_browser_after } => {
+                            let p = (start.elapsed().as_secs_f64() * 1000.0 / dur_ms.max(1) as f64).clamp(0.0, 1.0);
+                            let ease = ease_out_cubic(p);
+                            let y = target.y + ((1.0 - ease) * slide_px as f64).round() as i32;
+                            cur_popup_rect = BoxRect { x: target.x, y, w: target.w, h: target.h };
+                            win32::set_window_alpha(popup_hwnd, ease as f32);
+                            if p >= 1.0 {
+                                cur_popup_rect = target;
+                                win32::set_window_alpha(popup_hwnd, 1.0);
+                                apply_popup_bounds(popup_hwnd, &popup_wv, &browser_wv, target, s, show_browser_after);
+                                popup_anim = None;
+                            } else {
+                                apply_popup_bounds(popup_hwnd, &popup_wv, &browser_wv, cur_popup_rect, s, false);
+                            }
+                        }
+                        PopupAnim::Closing { start, dur_ms, from, slide_px } => {
+                            let p = (start.elapsed().as_secs_f64() * 1000.0 / dur_ms.max(1) as f64).clamp(0.0, 1.0);
+                            let ease = ease_in_quad(p);
+                            if p >= 1.0 {
+                                popup_win.set_visible(false);
+                                let _ = browser_wv.set_visible(false);
+                                win32::set_window_alpha(popup_hwnd, 1.0);
+                                popup_anim = None;
+                            } else {
+                                let y = from.y + (ease * slide_px as f64).round() as i32;
+                                cur_popup_rect = BoxRect { x: from.x, y, w: from.w, h: from.h };
+                                win32::set_window_alpha(popup_hwnd, (1.0 - ease) as f32);
+                                win32::set_window_bounds_topmost(popup_hwnd, cur_popup_rect.x, cur_popup_rect.y, cur_popup_rect.w, cur_popup_rect.h);
+                            }
+                        }
+                        PopupAnim::Morphing { start, dur_ms, from, to, show_browser_after } => {
+                            let p = (start.elapsed().as_secs_f64() * 1000.0 / dur_ms.max(1) as f64).clamp(0.0, 1.0);
+                            let ease = smootherstep(p);
+                            let r = BoxRect {
+                                x: lerp_i32(from.x, to.x, ease),
+                                y: lerp_i32(from.y, to.y, ease),
+                                w: lerp_i32(from.w, to.w, ease),
+                                h: lerp_i32(from.h, to.h, ease),
+                            };
+                            cur_popup_rect = r;
+                            if p >= 1.0 {
+                                cur_popup_rect = to;
+                                apply_popup_bounds(popup_hwnd, &popup_wv, &browser_wv, to, s, show_browser_after);
+                                popup_anim = None;
+                            } else {
+                                apply_popup_bounds(popup_hwnd, &popup_wv, &browser_wv, r, s, show_browser_after);
+                            }
+                        }
+                    }
+                }
             }
             Event::UserEvent(app_ev) => match app_ev {
                 AppEvent::Exit => {
@@ -466,26 +797,23 @@ fn main() {
                         }
                     }
                     *control_flow = ControlFlow::Exit;
+                    return;
                 }
                 AppEvent::GlobalHotkey => {
+                    let cfg = config.lock().unwrap().clone();
+                    let s = dock_win.scale_factor();
                     if popup_open {
-                        popup_win.set_visible(false);
-                        let _ = browser_wv.set_visible(false);
-                        popup_open = false;
-                        pinned = false;
+                        start_close_popup(
+                            &cfg, s, &popup_win, &popup_wv, &browser_wv,
+                            &mut popup_open, &mut pinned, cur_popup_rect, &mut popup_anim,
+                        );
                     } else {
-                        let cfg = config.lock().unwrap().clone();
-                        let s = popup_win.scale_factor();
-                        let (x, y, w, h) = compute_popup_rect(&cfg, &active_tab, s);
-                        popup_win.set_outer_position(PhysicalPosition::new(x, y));
-                        popup_win.set_inner_size(PhysicalSize::new(w as u32, h as u32));
-                        popup_win.set_visible(true);
-                        popup_win.set_focus();
-                        win32::keep_window_topmost(popup_hwnd);
-                        popup_open = true;
-                        pinned = true;
-                        apply_browser_bounds(&browser_wv, &popup_win, active_tab == "browser");
-                        eval_js(&popup_wv, "window.__vectorUI && window.__vectorUI.setPinned(true); window.__vectorUI && window.__vectorUI.focusInput();");
+                        cur_dock_rect = compute_dock_rect(s);
+                        start_open_popup(
+                            &cfg, &active_tab, cur_dock_rect, s, true,
+                            &popup_win, &popup_wv, &browser_wv,
+                            &mut popup_open, &mut pinned, &mut cur_popup_rect, &mut popup_anim,
+                        );
                     }
                 }
                 AppEvent::AppendChat { tag, text, ts } => {
@@ -527,21 +855,45 @@ fn main() {
                         ),
                     );
                 }
+                AppEvent::BrowserUrlChanged(url) => {
+                    let lower = url.to_ascii_lowercase();
+                    if lower.starts_with("http://") || lower.starts_with("https://") {
+                        browser_on_start_page = false;
+                        let js = format!(
+                            "window.__vectorUI && window.__vectorUI.setBrowserUrl({});",
+                            serde_json::to_string(&url).unwrap_or_default()
+                        );
+                        eval_js(&popup_wv, &js);
+                    } else if lower == "about:blank" || lower.starts_with("data:") {
+                        browser_on_start_page = true;
+                        let cfg = config.lock().unwrap().clone();
+                        let theme = build_theme_json(&cfg, None);
+                        let ts = serde_json::to_string(&theme).unwrap_or_default();
+                        eval_js(&browser_wv, &format!("window.__vectorStartPage && window.__vectorStartPage.applyTheme({ts});"));
+                    }
+                }
                 AppEvent::OpenBrowserTab(target) => {
                     active_tab = "browser".into();
                     let cfg = config.lock().unwrap().clone();
-                    let s = popup_win.scale_factor();
-                    let (x, y, w, h) = compute_popup_rect(&cfg, &active_tab, s);
-                    popup_win.set_outer_position(PhysicalPosition::new(x, y));
-                    popup_win.set_inner_size(PhysicalSize::new(w as u32, h as u32));
-                    popup_win.set_visible(true);
-                    win32::keep_window_topmost(popup_hwnd);
-                    popup_open = true;
+                    let s = dock_win.scale_factor();
+                    cur_dock_rect = compute_dock_rect(s);
                     eval_js(&popup_wv, "window.__vectorUI && window.__vectorUI.setTab('browser');");
-                    apply_browser_bounds(&browser_wv, &popup_win, true);
+                    if !popup_open {
+                        start_open_popup(
+                            &cfg, &active_tab, cur_dock_rect, s, pinned,
+                            &popup_win, &popup_wv, &browser_wv,
+                            &mut popup_open, &mut pinned, &mut cur_popup_rect, &mut popup_anim,
+                        );
+                    } else {
+                        start_morph_popup(
+                            &cfg, &active_tab, cur_dock_rect, s,
+                            &popup_wv, &browser_wv, &mut cur_popup_rect, &mut popup_anim,
+                        );
+                    }
                     if !target.trim().is_empty() {
                         let url = normalize_browser_target(&target);
                         if !url.is_empty() {
+                            browser_on_start_page = false;
                             let _ = browser_wv.load_url(&url);
                             let js = format!(
                                 "window.__vectorUI && window.__vectorUI.setBrowserUrl({});",
@@ -591,69 +943,81 @@ fn main() {
                 }
                 AppEvent::TimerTick => {
                     let cfg = config.lock().unwrap().clone();
-                    // Keep dock anchored in bottom-right corner & exact compact size
                     let s = dock_win.scale_factor();
-                    let (nx, ny, nw, nh) = compute_dock_pos(s);
+                    let target_dock = compute_dock_rect(s);
                     let cur_sz = dock_win.outer_size();
-                    if let Ok(cur) = dock_win.outer_position() {
-                        if (cur.x - nx).abs() > 2
-                            || (cur.y - ny).abs() > 2
-                            || (cur_sz.width as i32 - nw).abs() > 2
-                            || (cur_sz.height as i32 - nh).abs() > 2
-                        {
-                            win32::set_window_bounds_topmost(dock_hwnd, nx, ny, nw, nh);
+                    let dock_moved = dock_win
+                        .outer_position()
+                        .map(|cur| {
+                            (cur.x - target_dock.x).abs() > 2
+                                || (cur.y - target_dock.y).abs() > 2
+                                || (cur_sz.width as i32 - target_dock.w).abs() > 2
+                                || (cur_sz.height as i32 - target_dock.h).abs() > 2
+                        })
+                        .unwrap_or(true);
+                    if dock_moved {
+                        cur_dock_rect = target_dock;
+                        apply_dock_bounds(dock_hwnd, &dock_wv, cur_dock_rect);
+                        if popup_open && popup_anim.is_none() {
+                            cur_popup_rect = compute_popup_rect(&cfg, &active_tab, cur_dock_rect, s);
+                            apply_popup_bounds(
+                                popup_hwnd, &popup_wv, &browser_wv,
+                                cur_popup_rect, s, active_tab == "browser",
+                            );
                         }
+                    } else {
+                        cur_dock_rect = target_dock;
                     }
                     win32::keep_window_topmost(dock_hwnd);
 
                     // Hover open delay
                     if let Some(t0) = hover_open_since {
-                        if hovering_dock && !popup_open && t0.elapsed() >= Duration::from_millis(cfg.hover_open_delay_ms.max(80) as u64) {
+                        if hovering_dock
+                            && !popup_open
+                            && t0.elapsed() >= Duration::from_millis(cfg.hover_open_delay_ms.max(80) as u64)
+                        {
                             hover_open_since = None;
-                            let ps = popup_win.scale_factor();
-                            let (x, y, w, h) = compute_popup_rect(&cfg, &active_tab, ps);
-                            popup_win.set_outer_position(PhysicalPosition::new(x, y));
-                            popup_win.set_inner_size(PhysicalSize::new(w as u32, h as u32));
-                            popup_win.set_visible(true);
-                            win32::keep_window_topmost(popup_hwnd);
-                            popup_open = true;
-                            apply_browser_bounds(&browser_wv, &popup_win, active_tab == "browser");
+                            start_open_popup(
+                                &cfg, &active_tab, cur_dock_rect, s, false,
+                                &popup_win, &popup_wv, &browser_wv,
+                                &mut popup_open, &mut pinned, &mut cur_popup_rect, &mut popup_anim,
+                            );
                         }
                     }
 
-                    // Hover close delay when unpinned
+                    // Hover close delay when unpinned (includes safe vertical bridge corridor between dock & popup!)
                     if let Some(t0) = hover_close_since {
-                        if popup_open && !pinned && !hovering_dock && !hovering_popup {
-                            // Double check real cursor position so hovering child browser WebView2 doesn't falsely close!
+                        if popup_open && !pinned {
                             let (cx, cy) = win32::get_cursor_pos();
-                            let inside_popup = popup_win.outer_position().ok().map(|p| {
-                                let sz = popup_win.outer_size();
-                                cx >= p.x && cx <= p.x + sz.width as i32 && cy >= p.y && cy <= p.y + sz.height as i32
-                            }).unwrap_or(false);
-                            let inside_dock = dock_win.outer_position().ok().map(|p| {
-                                let sz = dock_win.outer_size();
-                                cx >= p.x && cx <= p.x + sz.width as i32 && cy >= p.y && cy <= p.y + sz.height as i32
-                            }).unwrap_or(false);
-                            if !inside_popup && !inside_dock && t0.elapsed() >= Duration::from_millis(cfg.hover_close_delay_ms.max(150) as u64) {
+                            let pr = cur_popup_rect;
+                            let dr = cur_dock_rect;
+                            let inside_popup = cx >= pr.x && cx <= pr.x + pr.w && cy >= pr.y && cy <= pr.y + pr.h;
+                            let inside_dock = cx >= dr.x && cx <= dr.x + dr.w && cy >= dr.y && cy <= dr.y + dr.h;
+                            let inside_bridge = cx >= pr.x && cx <= dr.x + dr.w && cy >= pr.y + pr.h - 2 && cy <= dr.y + 4;
+                            if inside_popup || inside_dock || inside_bridge {
                                 hover_close_since = None;
-                                popup_win.set_visible(false);
-                                let _ = browser_wv.set_visible(false);
-                                popup_open = false;
+                            } else if t0.elapsed() >= Duration::from_millis(cfg.hover_close_delay_ms.max(150) as u64) {
+                                hover_close_since = None;
+                                hovering_dock = false;
+                                start_close_popup(
+                                    &cfg, s, &popup_win, &popup_wv, &browser_wv,
+                                    &mut popup_open, &mut pinned, cur_popup_rect, &mut popup_anim,
+                                );
                             }
+                        } else {
+                            hover_close_since = None;
                         }
                     }
 
-                    // RGB Rainbow live cycle
+                    // RGB Rainbow live cycle (syncs dock, popup, browser start page & ghost cursor)
                     if cfg.rgb_mode {
-                        rgb_hue = (rgb_hue + 4.5) % 360.0;
+                        rgb_hue = (rgb_hue + 4.0) % 360.0;
                         let rgb = hsv_to_rgb(rgb_hue, 0.85, 0.96);
                         cursor.set_color(rgb);
-                        let theme = build_theme_json(&cfg, Some(rgb));
-                        let ts = serde_json::to_string(&theme).unwrap_or_default();
-                        eval_js(&dock_wv, &format!("window.__vectorDock && window.__vectorDock.applyTheme({ts});"));
-                        if popup_open {
-                            eval_js(&popup_wv, &format!("window.__vectorUI && window.__vectorUI.applyTheme({ts});"));
-                        }
+                        sync_all_themes(
+                            &cfg, Some(rgb), dock_hwnd, popup_hwnd,
+                            &dock_wv, &popup_wv, &browser_wv, browser_on_start_page, false,
+                        );
                     }
                 }
                 AppEvent::IpcMessage(raw) => {
@@ -679,8 +1043,10 @@ fn main() {
                             });
                             let ps = serde_json::to_string(&payload).unwrap_or_default();
                             eval_js(&popup_wv, &format!("window.__vectorUI && window.__vectorUI.hydrate({ps});"));
-                            let ts = serde_json::to_string(&theme).unwrap_or_default();
-                            eval_js(&dock_wv, &format!("window.__vectorDock && window.__vectorDock.applyTheme({ts});"));
+                            sync_all_themes(
+                                &cfg, None, dock_hwnd, popup_hwnd,
+                                &dock_wv, &popup_wv, &browser_wv, browser_on_start_page, false,
+                            );
                         }
                         "dock_enter" => {
                             hovering_dock = true;
@@ -697,35 +1063,33 @@ fn main() {
                             }
                         }
                         "popup_enter" => {
-                            hovering_popup = true;
                             hover_close_since = None;
                         }
                         "popup_leave" => {
-                            hovering_popup = false;
                             if popup_open && !pinned {
                                 hover_close_since = Some(Instant::now());
                             }
                         }
                         "dock_click" => {
+                            let cfg = config.lock().unwrap().clone();
+                            let s = dock_win.scale_factor();
+                            cur_dock_rect = compute_dock_rect(s);
                             if popup_open && pinned {
-                                popup_win.set_visible(false);
-                                let _ = browser_wv.set_visible(false);
-                                popup_open = false;
-                                pinned = false;
-                                eval_js(&popup_wv, "window.__vectorUI && window.__vectorUI.setPinned(false);");
-                            } else {
-                                let cfg = config.lock().unwrap().clone();
-                                let s = popup_win.scale_factor();
-                                let (x, y, w, h) = compute_popup_rect(&cfg, &active_tab, s);
-                                popup_win.set_outer_position(PhysicalPosition::new(x, y));
-                                popup_win.set_inner_size(PhysicalSize::new(w as u32, h as u32));
-                                popup_win.set_visible(true);
-                                popup_win.set_focus();
-                                win32::keep_window_topmost(popup_hwnd);
-                                popup_open = true;
+                                start_close_popup(
+                                    &cfg, s, &popup_win, &popup_wv, &browser_wv,
+                                    &mut popup_open, &mut pinned, cur_popup_rect, &mut popup_anim,
+                                );
+                            } else if popup_open {
+                                // Already hover-open -> pin & focus cleanly
                                 pinned = true;
-                                apply_browser_bounds(&browser_wv, &popup_win, active_tab == "browser");
+                                popup_win.set_focus();
                                 eval_js(&popup_wv, "window.__vectorUI && window.__vectorUI.setPinned(true); window.__vectorUI && window.__vectorUI.focusInput();");
+                            } else {
+                                start_open_popup(
+                                    &cfg, &active_tab, cur_dock_rect, s, true,
+                                    &popup_win, &popup_wv, &browser_wv,
+                                    &mut popup_open, &mut pinned, &mut cur_popup_rect, &mut popup_anim,
+                                );
                             }
                         }
                         "toggle_pin" => {
@@ -733,21 +1097,30 @@ fn main() {
                             eval_js(&popup_wv, &format!("window.__vectorUI && window.__vectorUI.setPinned({});", if pinned { "true" } else { "false" }));
                         }
                         "close_popup" => {
-                            popup_win.set_visible(false);
-                            let _ = browser_wv.set_visible(false);
-                            popup_open = false;
-                            pinned = false;
-                            eval_js(&popup_wv, "window.__vectorUI && window.__vectorUI.setPinned(false);");
+                            let cfg = config.lock().unwrap().clone();
+                            let s = dock_win.scale_factor();
+                            start_close_popup(
+                                &cfg, s, &popup_win, &popup_wv, &browser_wv,
+                                &mut popup_open, &mut pinned, cur_popup_rect, &mut popup_anim,
+                            );
                         }
                         "switch_tab" => {
                             if let Some(tab) = msg.get("tab").and_then(|v| v.as_str()) {
                                 active_tab = tab.to_string();
                                 let cfg = config.lock().unwrap().clone();
-                                let s = popup_win.scale_factor();
-                                let (x, y, w, h) = compute_popup_rect(&cfg, &active_tab, s);
-                                popup_win.set_outer_position(PhysicalPosition::new(x, y));
-                                popup_win.set_inner_size(PhysicalSize::new(w as u32, h as u32));
-                                apply_browser_bounds(&browser_wv, &popup_win, active_tab == "browser" && popup_open);
+                                let s = dock_win.scale_factor();
+                                cur_dock_rect = compute_dock_rect(s);
+                                if popup_open {
+                                    start_morph_popup(
+                                        &cfg, &active_tab, cur_dock_rect, s,
+                                        &popup_wv, &browser_wv, &mut cur_popup_rect, &mut popup_anim,
+                                    );
+                                }
+                                if active_tab == "browser" && browser_on_start_page {
+                                    let theme = build_theme_json(&cfg, None);
+                                    let ts = serde_json::to_string(&theme).unwrap_or_default();
+                                    eval_js(&browser_wv, &format!("window.__vectorStartPage && window.__vectorStartPage.applyTheme({ts});"));
+                                }
                                 if active_tab == "clipboard" || active_tab == "reminders" {
                                     let _ = proxy.send_event(AppEvent::RefreshData);
                                 }
@@ -764,8 +1137,13 @@ fn main() {
                                 "forward" => eval_js(&browser_wv, "history.forward();"),
                                 "reload" => eval_js(&browser_wv, "location.reload();"),
                                 "home" => {
+                                    browser_on_start_page = true;
                                     let _ = browser_wv.load_html(START_PAGE_HTML);
                                     eval_js(&popup_wv, "window.__vectorUI && window.__vectorUI.setBrowserUrl('');");
+                                    let cfg = config.lock().unwrap().clone();
+                                    let theme = build_theme_json(&cfg, None);
+                                    let ts = serde_json::to_string(&theme).unwrap_or_default();
+                                    eval_js(&browser_wv, &format!("setTimeout(()=>window.__vectorStartPage && window.__vectorStartPage.applyTheme({ts}), 60);"));
                                 }
                                 "zoom_in" => {
                                     browser_zoom = (browser_zoom + 0.1).clamp(0.5, 2.0);
@@ -779,6 +1157,7 @@ fn main() {
                                     let raw_u = msg.get("url").and_then(|v| v.as_str()).unwrap_or("");
                                     let target = normalize_browser_target(raw_u);
                                     if !target.is_empty() {
+                                        browser_on_start_page = false;
                                         let _ = browser_wv.load_url(&target);
                                         let js = format!(
                                             "window.__vectorUI && window.__vectorUI.setBrowserUrl({});",
@@ -813,13 +1192,12 @@ fn main() {
                             let proxy_c = proxy.clone();
                             let wc_c = working_count.clone();
 
-                            // Attached document Q&A
                             if !attached.is_empty() {
                                 let cancel = Arc::new(AtomicBool::new(false));
                                 *active_cancel.lock().unwrap() = cancel.clone();
                                 thread::spawn(move || {
                                     wc_c.fetch_add(1, Ordering::SeqCst);
-                                    let _ = proxy_c.send_event(AppEvent::SetStatus { text: "Reading document...".into(), working: true });
+                                    let _ = proxy_c.send_event(AppEvent::SetStatus { text: "Reading doc...".into(), working: true });
                                     let path = PathBuf::from(&attached);
                                     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("document").to_string();
                                     let ans = match read_safe_document(&path) {
@@ -834,7 +1212,6 @@ fn main() {
                                 return;
                             }
 
-                            // Concurrent instant command fast-path (runs immediately even while AI is thinking!)
                             if let Some((instant_steps, _)) = brain.plan_instant_only(&text, &plugins) {
                                 let cancel = if text.eq_ignore_ascii_case("/stop") {
                                     active_cancel.lock().unwrap().clone()
@@ -856,7 +1233,6 @@ fn main() {
                                 return;
                             }
 
-                            // Full AI planning / chat thread
                             let cancel = Arc::new(AtomicBool::new(false));
                             *active_cancel.lock().unwrap() = cancel.clone();
                             thread::spawn(move || {
@@ -964,25 +1340,21 @@ fn main() {
                                     (old_hk, old_rp, cfg.clone())
                                 };
 
-                                // Apply theme, cursor, popup size, hotkey, replay buffer live!
                                 let pal = updated_cfg.get_palette();
                                 cursor.set_color(pal.rgb);
                                 cursor.set_hide_on_idle(updated_cfg.hide_on_idle);
-                                win32::apply_win11_rounded_corners(dock_hwnd, Some(pal.rgb));
-                                win32::apply_win11_rounded_corners(popup_hwnd, Some(pal.rgb));
-
-                                let theme = build_theme_json(&updated_cfg, None);
-                                let ts = serde_json::to_string(&theme).unwrap_or_default();
-                                let cs = serde_json::to_string(&updated_cfg).unwrap_or_default();
-                                eval_js(&dock_wv, &format!("window.__vectorDock && window.__vectorDock.applyTheme({ts});"));
-                                eval_js(&popup_wv, &format!("if(window.__vectorUI){{window.__vectorUI.applyTheme({ts});window.__vectorUI.syncSettingsForm({cs});}}"));
+                                sync_all_themes(
+                                    &updated_cfg, None, dock_hwnd, popup_hwnd,
+                                    &dock_wv, &popup_wv, &browser_wv, browser_on_start_page, true,
+                                );
 
                                 if popup_open {
-                                    let s = popup_win.scale_factor();
-                                    let (x, y, w, h) = compute_popup_rect(&updated_cfg, &active_tab, s);
-                                    popup_win.set_outer_position(PhysicalPosition::new(x, y));
-                                    popup_win.set_inner_size(PhysicalSize::new(w as u32, h as u32));
-                                    apply_browser_bounds(&browser_wv, &popup_win, active_tab == "browser");
+                                    let s = dock_win.scale_factor();
+                                    cur_dock_rect = compute_dock_rect(s);
+                                    start_morph_popup(
+                                        &updated_cfg, &active_tab, cur_dock_rect, s,
+                                        &popup_wv, &browser_wv, &mut cur_popup_rect, &mut popup_anim,
+                                    );
                                 }
 
                                 if old_hotkey != updated_cfg.global_hotkey {
@@ -1102,6 +1474,13 @@ fn main() {
                 }
             },
             _ => {}
+        }
+
+        // Run at silky 60fps ONLY while animating; 0% CPU Wait when idle!
+        if popup_anim.is_some() {
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16));
+        } else {
+            *control_flow = ControlFlow::Wait;
         }
     });
 }

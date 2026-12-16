@@ -1,4 +1,4 @@
-# Vector — Native Rust & WebView2 Desktop AI Agent (`v1.0.2`)
+# Vector — Native Rust & WebView2 Desktop AI Agent (`v1.0.3`)
 
 A fast, lightweight Windows desktop AI assistant rewritten in **native Rust** with **Windows WebView2** (`tao` + `wry`), official Microsoft `windows` Win32/COM/WASAPI/Media Foundation bindings, native SChannel TLS, a floating taskbar dock & modern popup UI, a per-pixel-alpha ghost cursor overlay, automatic local LLM detection, and universal local & cloud LLM integration.
 
@@ -56,6 +56,11 @@ A fast, lightweight Windows desktop AI assistant rewritten in **native Rust** wi
 
 ## Latest Updates (Last 3 Releases)
 
+### `v1.0.3` — Popup Resize/Position Fixes, 60fps Animations & Visual Polish
+* **Fixed**: Enabled programmatic resizing on `popup_win` + atomic Win32 `SetWindowPos` + explicit physical-pixel `popup_wv.set_bounds()` / `browser_wv.set_bounds()` so changing **Small / Medium / Big** or switching to the **Browser** tab genuinely resizes the popup and keeps its bottom-right corner pinned cleanly right above the dock pill (using unified DPI scale from `dock_win`).
+* **Improved**: Added silky **60fps hardware-composited animations** for popup open (cubic ease-out slide-up + DWM alpha fade), popup close (slide-down + fade), and size/Browser-tab morphs (smootherstep interpolation), honoring `transition_duration_ms` (including `1000ms` Relaxed).
+* **Visual Polish**: Eliminated WebView2 white flash via dark/light `with_background_color()`, synced theme/accent/RGB live onto the Browser Start Page and URL bar, replaced blurry emoji nav buttons with crisp monochrome inline SVG icons, removed duplicate inner CSS borders against Win11 DWM rounded corners, fixed narrow-header status pill overflow, and added a hover bridge corridor between dock and popup.
+
 ### `v1.0.2` — Bottom-Right Dock Anchor & Compact Widget Sizing
 * **Fixed**: Anchored the floating dock pill cleanly in the **bottom-right corner** of the desktop work area (`SPI_GETWORKAREA`), fixing misplacement on vertical left-side or top Windows taskbars.
 * **Improved**: Stripped Win32 `WS_OVERLAPPEDWINDOW` frame styles (`WS_POPUP | WS_CLIPCHILDREN`) so the dock pill renders at an exact, compact `88×26` size, tightened Small/Medium/Big popup dimensions, and clamped the popup above the dock so the chat composer is never clipped on 125%–150% DPI screens.
@@ -63,11 +68,6 @@ A fast, lightweight Windows desktop AI assistant rewritten in **native Rust** wi
 ### `v1.0.1` — Self-Contained Single-File `vector.exe` (Fix Missing `WebView2Loader.dll`)
 * **Fixed**: Embedded Microsoft's official `WebView2Loader.dll` directly inside `vector.exe` via `src/wv2_shim.rs` + `build.rs` on non-MSVC Windows builds (`gnullvm`/`gnu`), eliminating the *"WebView2Loader.dll was not found"* startup error so `vector.exe` runs anywhere as a true single-file executable.
 * **Verified**: Added runtime test `embedded_webview2_loader_works_without_external_dll` (`16/16` Rust unit tests passing, zero compiler warnings) and attached standalone `vector.exe` directly to the GitHub Release.
-
-### `v1.0.0` — Full Native Rust + WebView2 Rewrite
-* **Rewritten in Rust**: Migrated the entire Vector codebase (~14 Rust modules + 3 embedded WebView2 UI views) from Python/Tkinter to native Rust (`tao` + `wry` + official Microsoft `windows` crate + Windows SChannel TLS).
-* **Full Feature Parity**: Floating taskbar dock, 5-tab WebView2 popup (Chat with Markdown & slash autocomplete, Clipboard with password-manager exclusion, Reminders, isolated child WebView2 Browser tab, full Settings), native `UpdateLayeredWindow` ghost cursor, Win32 floating toast alerts + WAV chimes, 9 LLM providers + local auto-detect, SSRF-hardened ReAct web scraper, WASAPI + Media Foundation H.264/AAC MP4 recording & Replay Buffer, speed test, sandboxed Rhai drop-in plugins (`plugins/*.rhai`), and 1-click GitHub updater.
-* **Legacy Archive**: Archived the Python `v0.15.12` codebase on the `python-legacy` branch while keeping 100% JSON compatibility with existing `config.json`, chat, clipboard, notes, and reminders files (`15/15` Rust unit tests passing, zero compiler warnings).
 
 ---
 
